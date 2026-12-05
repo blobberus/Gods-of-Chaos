@@ -785,9 +785,31 @@ details.ch-feat[open] > summary::before { transform: none; }
   display: flex; flex-direction: column; gap: var(--space-2); min-width: 0;
   padding: var(--space-3); background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--border-strong); border-radius: var(--radius-sm);
 }
-.ch-choice.is-pending { border-left-color: var(--warn); }
+.ch-open-note { color: var(--warn); }
+/* the sheet: an open choice named under the head of the section it belongs to ("To choose: Acolyte: ability scores") */
+.ch-open-here {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 5px var(--space-3);
+  color: var(--warn); background: var(--warn-soft); border-bottom: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+}
+.ch-open-here > .icon { width: 15px; height: 15px; flex: none; }
+.ch-open-here-lead { font-weight: 700; }
+.ch-open-here .ch-link-btn { color: var(--warn); font-weight: 600; text-align: left; }
+.ch-open-sep { opacity: 0.6; }
+.ch-open-more { color: var(--warn); }
+.ch-open-btn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); font-weight: 700; }
+.ch-choice:focus { outline: none; }
+.ch-choice:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ch-choice.is-answered { border-left-color: var(--ok); }
 .ch-choice .ch-choice { background: var(--surface-2); }
+/* A choice still to make stands out: a warm box, its edge and badge in the warning color (nested ones too) */
+.ch-choice.is-pending, .ch-choice .ch-choice.is-pending {
+  background: color-mix(in srgb, var(--warn-soft) 55%, var(--surface));
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); border-left: 4px solid var(--warn);
+}
+.ch-choice.is-pending > .ch-choice-head .badge-warn { font-weight: 700; border-color: var(--warn); }
+/* ...and so does the control it waits on: an empty menu, a picker with picks still to make */
+.ch-choice .select.is-need { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
+.ch-choice .btn.is-need { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); font-weight: 700; }
 .ch-choice-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--space-2); }
 .ch-choice-label { font: 700 var(--text-sm) / 1.3 var(--font-ui); }
 .ch-choice-note { margin: 0; font: 400 var(--text-xs) / 1.45 var(--font-ui); color: var(--ink-muted); }
@@ -823,10 +845,16 @@ div.ch-optcard { cursor: default; }
 /* Ability increase */
 .ch-asi { display: flex; flex-direction: column; gap: 4px; }
 .ch-asi-left { color: var(--ink-muted); margin-bottom: 2px; }
-.ch-asi-row { display: grid; grid-template-columns: minmax(7em, 1fr) 5.5em auto; align-items: center; gap: var(--space-2); padding: 2px 6px; border-radius: var(--radius-sm); }
+.ch-asi-left .is-need { color: var(--warn); font-weight: 700; }
+.ch-asi .btn-icon.is-need { color: var(--warn); background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+/* The - / + stepper always stays on screen (touch buttons are 44px): the name gives way, down to STR in a narrow box */
+.ch-asi { container: ch-asi / inline-size; }
+.ch-asi-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2); padding: 2px 6px; border-radius: var(--radius-sm); }
 .ch-asi-row.is-on { background: var(--surface-2); }
-.ch-asi-name { font: 500 var(--text-sm) / 1.3 var(--font-ui); }
-.ch-asi-score { font: 400 var(--text-sm) / 1.3 var(--font-ui); }
+.ch-asi-name { min-width: 0; font: 500 var(--text-sm) / 1.3 var(--font-ui); }
+.ch-asi-short { display: none; }
+@container ch-asi (max-width: 360px) { .ch-asi-full { display: none; } .ch-asi-short { display: inline; } }
+.ch-asi-score { text-align: right; white-space: nowrap; font: 400 var(--text-sm) / 1.3 var(--font-ui); }
 .ch-asi-val { min-width: 2.4em; text-align: center; font: 700 var(--text-sm) / 1 var(--font-ui); }
 
 /* Segmented control (ASI or feat) */
@@ -920,6 +948,16 @@ div.ch-optcard { cursor: default; }
   position: sticky; top: var(--ch-stick, 0); z-index: 6;
   margin: 0 calc(var(--view-pad) * -1) var(--space-4); padding: var(--space-2) var(--view-pad);
   background: var(--bg); border-bottom: 1px solid var(--border);
+}
+/* With "Next choice" in it the top bar sheds words as it narrows (its own width: the sidebar may be open), staying one row */
+.ch-savebar.is-top { container: ch-savebar / inline-size; }
+@container ch-savebar (max-width: 640px) {
+  .ch-savebar.has-next .ch-save-state { display: none; }
+}
+@container ch-savebar (max-width: 480px) {
+  .ch-savebar .ch-next-choice { flex: 0 0 auto; padding-inline: 10px; }
+  .ch-next-word, .ch-savebar.has-next .ch-back-more { display: none; }
+  .ch-savebar.has-next .btn:first-child { text-transform: capitalize; }
 }
 .ch-savebar.is-bottom { margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--rule); }
 .ch-save-state { color: var(--ink-muted); }

@@ -13,7 +13,7 @@ import {
   derive, allChoices, findEntry, entryName, skillList, profName, conditionList, masteryInfo, propertyInfo, R,
   openPicker, openEntryEditor, renderEntry, longRest, shortRest, describeModifiers, onReady, isReady, ready, availableSpells, cat,
 } from './bridge.js';
-import { renderChoice, valueNames, currentValue } from './choices.js';
+import { renderChoice, valueNames, currentValue, choiceSection, choiceLabel, choiceHome, readIds, countOf, LIST_TYPES } from './choices.js';
 import { rerender, pips, statBox, section, md, mdInline, portrait, entryModal, chip, hpBar, fmt, rollDie, bonusTerm } from './widgets.js';
 import { levelUpFlow, openLevelDown } from './levelup.js';
 // XP / level and spell (v2) helpers — own import lines (aliased) so they never clash with the shared ones above
@@ -149,7 +149,25 @@ function goSection(id) {
   focusSection(id);
 }
 
-const editHref = (s) => `${href(VIEW, S.id, 'edit')}${s ? `?s=${encodeURIComponent(s)}` : ''}`;
+const editHref = (s, c) => `${href(VIEW, S.id, 'edit')}${s ? `?s=${encodeURIComponent(s)}` : ''}${s && c ? `&c=${encodeURIComponent(c)}` : ''}`;
+/** Edit all, scrolled to this open choice (under Species & background or Choices). */
+const choiceHref = (p) => (p ? editHref(choiceSection(p, S.char), p.key) : editHref('choices'));
+/**
+ * The open choices that belong to a sheet section (choiceHome: abilities, skills, proficiencies, features), as a slim
+ * amber line under its head: "To choose: Acolyte: ability scores · Ability Score Improvement"; a name opens that choice.
+ */
+function openHere(s, home) {
+  const list = s.pending.filter((p) => choiceHome(p) === home);
+  if (!list.length) return null;
+  const shown = list.length > 4 ? list.slice(0, 3) : list; // past four: three names and "+3 more" (Edit all, at the 4th)
+  return h('div', { class: 'ch-open-here ui text-sm' }, icon('warning'), h('span', { class: 'ch-open-here-lead' }, 'To choose:'),
+    shown.map((p, i) => [i ? h('span', { class: 'ch-open-sep', 'aria-hidden': 'true' }, '·') : null,
+      h('button', { class: 'ch-link-btn', type: 'button', 'data-fk': `here-${p.key}`, title: 'Make this choice', onclick: () => openChoice(p) }, choiceLabel(p))]),
+    list.length > shown.length ? h('a', { class: 'ch-open-more', href: choiceHref(list[shown.length]), title: 'The rest in Edit all' }, `+${list.length - shown.length} more`) : null);
+}
+
+/** The first open choice in Edit all's order: species & background come before the class choices. */
+const firstOpen = (s) => s.pending.find((p) => choiceSection(p, S.char) === 'origin') || s.pending[0] || null;
 
 function rollToast(label, bonus) {
   const d = rollDie(20);
@@ -178,12 +196,14 @@ function render() {
         h('span', { class: 'ch-pending-list' }, 'another Numen (or another tab) updated it.'),
         h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { flushPersist(S.id); S.char = getCharacter(S.id); S.sheet = derive(S.char); S.stale = false; render(); } }, 'Load their version'),
         h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { S.stale = false; persist(S.char, { now: true }); render(); } }, 'Keep mine'))) : null,
-    // one slim line: "3 choices still open: Size, Reach to the Blaze, … [Make choices]"
+    // one slim line: "3 choices still open: Size, Reach to the Blaze, +1 more [Make choices]"; a name opens that choice here
     s.pending.length ? h('div', { class: 'callout ch-pending', 'data-callout': 'todo' },
       h('div', { class: 'callout-title ch-pending-line' },
         h('span', null, `${s.pending.length} choice${s.pending.length === 1 ? '' : 's'} still open:`),
-        h('span', { class: 'ch-pending-list' }, s.pending.slice(0, 4).map((p) => p.label || prettify(p.featureId)).join(', '), s.pending.length > 4 ? '…' : ''),
-        h('a', { class: 'btn btn-sm', href: editHref('choices') }, 'Make choices'))) : null,
+        h('span', { class: 'ch-pending-list' }, s.pending.slice(0, 4).map((p, i) => [i ? ', ' : '',
+          h('button', { class: 'ch-link-btn', type: 'button', title: 'Make this choice', 'data-fk': `open-${p.key}`, onclick: () => openChoice(p) }, choiceLabel(p))]),
+        s.pending.length > 4 ? ` +${s.pending.length - 4} more` : ''),
+        h('a', { class: 'btn btn-sm', href: choiceHref(firstOpen(s)), title: 'Edit all, at the first choice still open' }, 'Make choices'))) : null,
     s.warnings.length && !comp ? h('details', { class: 'ch-warnings' }, h('summary', { class: 'muted ui text-sm' }, icon('info'), ` ${s.warnings.length} rules note${s.warnings.length === 1 ? '' : 's'}`),
       h('ul', { class: 'ui text-sm' }, s.warnings.map((w) => h('li', null, String(w))))) : null,
     // Paper Companion: only what changes in play (companion.js)
@@ -559,6 +579,7 @@ function abilities(c, s) {
   // " & saving throws" is hidden on narrow phones (characters.css), kept for screen readers, so the head is one row
   return section('abilities', ['Abilities', h('span', { class: 'ch-title-more' }, ' & saving throws')], {
     iconName: 'd20', attrs: accentAttrs(c), className: 'ch-sec-abils', sub: isTouch() ? 'Tap to roll.' : 'Click to roll.',
+    notice: openHere(s, 'abilities'),
     actions: [h('a', { class: 'btn btn-ghost btn-sm', href: editHref('abilities') }, icon('edit'), 'Scores'),
       h('a', { class: 'btn btn-ghost btn-sm', href: editHref('proficiencies'), title: 'Saving throw proficiencies are changed in Edit all' }, icon('edit'), 'Saves')],
   },
@@ -646,7 +667,7 @@ function skills(c, s) {
   const folded = !!getSetting('chSkillsFolded') && all.some(({ x }) => x.prof || x.expertise);
   const rows = folded ? all.filter(({ sk, x }) => x.prof || x.expertise || favs.has(sk.id)) : all;
   return section('skills', 'Skills', {
-    iconName: 'compass', attrs: accentAttrs(c), className: 'ch-sec-skills',
+    iconName: 'compass', attrs: accentAttrs(c), className: 'ch-sec-skills', notice: openHere(s, 'skills'),
     actions: [
       h('button', {
         class: 'btn-icon btn-sm', type: 'button', 'aria-pressed': String(folded), 'aria-label': folded ? 'Show all skills' : 'Show proficient skills only',
@@ -680,6 +701,7 @@ function proficiencies(c, s) {
   return section('proficiencies', h('button', { class: 'ch-fold', type: 'button', 'aria-expanded': String(open), 'aria-controls': 'ch-profs-body', 'data-fk': 'profs-fold', onclick: toggle },
     icon(open ? 'chevron-down' : 'chevron-right'), 'Proficiencies & languages'), {
     className: ['ch-sec-profs', !open && 'is-folded'].filter(Boolean).join(' '), sub: open ? null : summary, attrs: { 'data-fold': FOLD_KEYS.profs },
+    notice: openHere(s, 'proficiencies'), // shown even while the list is folded
     actions: [h('a', { class: 'btn-icon btn-sm', href: editHref('proficiencies'), title: 'Edit proficiencies', 'aria-label': 'Edit proficiencies' }, icon('edit'))],
   },
   h('dl', { class: 'ch-dl ch-profs', id: 'ch-profs-body' },
@@ -1483,7 +1505,7 @@ function features(c, s) {
       h('div', { class: 'ch-feat-cols' }, favFirst(g.list).map(item)))));
   }
   return section('features', 'Features & traits', {
-    iconName: 'scroll',
+    iconName: 'scroll', notice: openHere(s, 'features'),
     actions: [seg,
       h('button', { class: 'btn-icon btn-sm ch-feat-fold', type: 'button', title: 'Expand all', 'aria-label': 'Expand all', onclick: () => setAllFeatures(true) }, icon('chevron-down')),
       h('button', { class: 'btn-icon btn-sm ch-feat-fold', type: 'button', title: 'Collapse all', 'aria-label': 'Collapse all', onclick: () => setAllFeatures(false) }, icon('chevron-up')),
@@ -1569,7 +1591,7 @@ function tagAspects(tag, c, s) {
         h('button', { class: 'ch-link-btn', type: 'button', onclick: () => levelUp({ fromXp: true }) }, 'Level up…')));
       }
     }
-    if (s.pending.length) rows.push(aspect('Open choices', s.pending.slice(0, 6).map((p) => p.label || prettify(p.featureId)).join(', '), s.pending.length > 6 ? '…' : '', ' ', h('a', { href: editHref('choices') }, 'Make choices')));
+    if (s.pending.length) rows.push(aspect('Open choices', s.pending.slice(0, 6).map((p) => p.label || prettify(p.featureId)).join(', '), s.pending.length > 6 ? '…' : '', ' ', h('a', { href: choiceHref(firstOpen(s)) }, 'Make choices')));
   } else if (tag === 'healing') {
     rows.push(aspect('Hit dice', s.hitDice.length ? s.hitDice.map((hd) => `d${hd.die} ${hd.total - hd.used}/${hd.total}`).join(' · ') : '—'));
     const heals = spellRows(c, s).filter((r) => r.stats?.heal && (r.prepared || r.always || r.level === 0));
@@ -1605,6 +1627,13 @@ function feature(f, choiceByKey, resByKey, tags = [], fav = false) {
   const choice = f.choiceKey ? choiceByKey.get(f.choiceKey) : null;
   const value = choice ? currentValue(choice, S.char) : null;
   const picks = choice ? valueNames(choice, value, { char: S.char, sheet: S.sheet }) : '';
+  // Still open, itself or a choice under it (an invocation's cantrip, a feat's skills): an amber badge, "1 / 2" for a list
+  // with part picked. The sheet's open list decides, like the notice above the sheet.
+  const k = choice?.key;
+  const openHereList = k ? S.sheet.pending.filter((p) => p.key === k || p.parentKey === k || String(p.key).startsWith(`${k}/`) || String(p.key).startsWith(`${k}>`)) : [];
+  const open = openHereList.length > 0;
+  const n = readIds(value).length;
+  const need = open && n && LIST_TYPES.has(choice.type) && openHereList.some((p) => p.key === k) ? `${n} / ${countOf(choice, S.sheet)}` : 'choose';
   const body = h('div', { class: 'ch-feat-body' });
   const fill = () => {
     if (body.dataset.filled) return;
@@ -1623,13 +1652,14 @@ function feature(f, choiceByKey, resByKey, tags = [], fav = false) {
       h('span', { class: 'ch-feat-name' }, f.name),
       f.levels?.length > 1 ? h('span', { class: 'badge' }, `Lv ${f.levels.join(', ')}`) : f.level ? h('span', { class: 'badge' }, `Lv ${f.level}`) : null,
       f.via ? h('span', { class: 'ch-feat-pick' }, `via ${f.via}`) : null,
-      picks ? h('span', { class: 'ch-feat-pick' }, picks) : choice ? h('span', { class: 'badge badge-warn' }, 'choose') : null,
+      picks ? h('span', { class: 'ch-feat-pick' }, picks) : null,
+      open ? h('span', { class: 'badge badge-warn', title: 'This choice is still open' }, need) : null,
       h('span', { class: 'spacer' }),
       res ? resourcePips(res, true) : null),
     body,
     // The open row is the feature's own menu: its Favorite toggle (repaints the sheet) and, if any, its choice
     h('div', { class: 'ch-feat-choice row' }, favButton('features', featureFavKey(f), f.name),
-      choice ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => openChoice(choice) }, icon('edit'), picks ? 'Change choice' : 'Choose') : null));
+      choice ? h('button', { class: ['btn', 'btn-sm', open && 'ch-open-btn'], type: 'button', onclick: () => openChoice(choice) }, icon('edit'), open ? 'Choose' : 'Change choice') : null));
   det.addEventListener('toggle', () => { if (det.open) { S.openFeatures.add(fid); fill(); } else S.openFeatures.delete(fid); });
   if (det.open) fill();
   return det;

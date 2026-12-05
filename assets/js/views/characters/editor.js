@@ -1,4 +1,4 @@
-// Edit-all menu (#/characters/<id>/edit[?s=section]): every stored field, every choice, extra proficiencies,
+// Edit-all menu (#/characters/<id>/edit[?s=section][&c=choiceKey]): every stored field, every choice, extra proficiencies,
 // overrides with computed hints, details, Advanced (special/custom abilities), delete.
 import { h, mount } from '../../core/dom.js';
 import { icon, toast, openModal, confirmDialog, input, select, field, markdownEditor, numberInput, checkbox, pickFromList } from '../../core/ui.js';
@@ -12,7 +12,7 @@ import {
   ready, isReady, onReady, cat, findEntry, entryName, derive, allChoices, skillList, toolList, languageList, profName, R,
   openPicker, openEntryEditor, describeModifiers, modifiersSummary, entrySubtitle, levelDown,
 } from './bridge.js';
-import { renderChoiceGroups, isAnswered, currentValue } from './choices.js';
+import { renderChoiceGroups, isAnswered, currentValue, choiceSection, choiceLabel, inEditOrder } from './choices.js';
 import { renderScores } from './scores.js';
 import { rerender, section, portraitField, md, fmt, chip, modifiersEditor, cleanModifiers, loading, entryModal, entryDetails } from './widgets.js';
 import { openLevelUp } from './levelup.js';
@@ -40,16 +40,16 @@ const SECTIONS = [
 
 const E = { root: null, id: null, char: null, ui: {} };
 
-export function showEditor(root, id, sectionId, { reload = false } = {}) {
+export function showEditor(root, id, sectionId, { reload = false, choice = null } = {}) {
   E.root = root;
   if (reload || E.id !== id || !E.char) { if (E.id) flushPersist(E.id); E.id = id; E.char = getCharacter(id); E.ui = {}; }
   if (!E.char) {
     mount(root, h('div', { class: 'empty-state' }, icon('warning'), h('h3', null, 'Character not found'), h('div', { class: 'row' }, h('a', { class: 'btn', href: href(VIEW) }, 'All characters'))));
     return;
   }
-  if (!isReady()) { mount(root, loading()); ready().then(() => { if (E.root === root && E.id === id) { render(); jump(sectionId); } }); return; }
+  if (!isReady()) { mount(root, loading()); ready().then(() => { if (E.root === root && E.id === id) { render(); jump(sectionId, choice); } }); return; }
   render();
-  jump(sectionId);
+  jump(sectionId, choice);
 }
 
 export function hideEditor() { if (E.id) flushPersist(E.id); }
@@ -67,12 +67,46 @@ export const currentEditorId = () => E.id;
 
 onReady(() => { if (E.char && E.root?.isConnected && !E.root.closest('[hidden]')) render(); });
 
-function jump(sectionId) {
-  if (!sectionId) return;
+// ?c=<choice key> (the sheet's open-choice links): that choice's own box, centred, flashed and focused
+function jump(sectionId, choiceKey) {
+  if (!sectionId && !choiceKey) return;
   requestAnimationFrame(() => {
-    const el = E.root.querySelector(`[data-sec="${CSS.escape(sectionId)}"]`);
+    const box = choiceKey ? choiceBox(choiceKey) : null;
+    if (box) { showChoice(box); return; }
+    const el = sectionId && E.root.querySelector(`[data-sec="${CSS.escape(sectionId)}"]`);
     el?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   });
+}
+
+const choiceBox = (key) => E.root?.querySelector(`.ch-editor-main [data-choice="${CSS.escape(key)}"]`) || null;
+const openBoxes = () => [...(E.root?.querySelectorAll('.ch-editor-main .ch-choice.is-pending') || [])];
+
+/** Next open choice after the last one shown (else the first below the save bar), wrapping to the first. */
+function nextChoice() {
+  const boxes = openBoxes();
+  if (!boxes.length) { toast('Every choice is made.'); return; }
+  const cur = E.lastChoice ? choiceBox(E.lastChoice) : null;
+  let next = null;
+  if (cur) next = boxes.find((b) => b !== cur && (cur.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+  else {
+    const bar = E.root.querySelector('.ch-savebar.is-top')?.getBoundingClientRect().bottom ?? 0;
+    next = boxes.find((b) => b.getBoundingClientRect().top > bar + 4);
+  }
+  showChoice(next || boxes[0]);
+}
+
+function showChoice(box) {
+  const key = box.dataset.choice;
+  E.lastChoice = key;
+  const sec = box.closest('[data-sec]')?.dataset.sec || 'choices';
+  history.replaceState(null, '', `${href(VIEW, E.id, 'edit')}?s=${sec}&c=${encodeURIComponent(key)}`);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  box.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+  box.classList.remove('ch-flash');
+  void box.offsetWidth; // restart the flash
+  box.classList.add('ch-flash');
+  box.setAttribute('tabindex', '-1');
+  box.focus({ preventScroll: true });
 }
 
 function mutate(fn, { redraw = true } = {}) {
@@ -87,19 +121,24 @@ function render() {
   const blankOv = { ...c, overrides: { ...blankOverrides(), proficiency: c.overrides.proficiency } };
   const computed = derive(blankOv);
   const choices = allChoices(c, s);
-  const ctx = { c, s, computed, choices };
+  // Open choices, each counted in the section that shows it (Species & background or Choices)
+  const open = choices.filter((x) => !isAnswered(x, currentValue(x, c)));
+  const openIn = { origin: 0, choices: 0 };
+  for (const x of open) openIn[choiceSection(x, c)] += 1;
+  const ctx = { c, s, computed, choices, openIn };
   rerender(E.root, () => mount(E.root,
     h('header', { class: 'view-head' },
       h('h1', { class: 'view-title' }, `Edit ${c.name || 'character'}`),
       h('p', { class: 'view-sub' }, 'Every change applies instantly and is kept as a local draft; Save changes commits it for the party.')),
-    saveBar(c, 'top'),
+    saveBar(c, 'top', open.length),
     h('div', { class: 'ch-editor' },
       h('nav', { class: 'ch-editor-nav', 'aria-label': 'Edit sections' }, h('ul', { role: 'list' }, SECTIONS.map(([id, label]) => {
-        const n = id === 'choices' ? choices.filter((x) => !isAnswered(x, currentValue(x, c))).length : 0;
+        const n = openIn[id] || 0;
         return h('li', null, h('button', { class: 'nav-item', type: 'button', onclick: () => { history.replaceState(null, '', `${href(VIEW, c.id, 'edit')}?s=${id}`); jump(id); } },
-          label, n ? h('span', { class: 'badge badge-warn' }, String(n)) : null));
+          label, n ? h('span', { class: 'badge badge-warn', title: `${n} choice${n === 1 ? '' : 's'} still open here` }, String(n)) : null));
       }))),
       h('div', { class: 'ch-editor-main stack-lg stack' },
+        openList(open, c),
         identity(ctx), appearance(ctx), classes(ctx), origin(ctx), abilities(ctx), choicesSec(ctx), proficiencies(ctx), feats(ctx), spells(ctx),
         overrides(ctx), advanced(ctx), details(ctx), danger(ctx))),
     saveBar(c, 'bottom')));
@@ -108,14 +147,32 @@ function render() {
 
 const blankOverrides = () => ({ ac: null, speed: null, initiative: null, hpMax: null, profBonus: null, passivePerception: null, abilities: {}, saves: {}, skills: {} });
 
+/** "2 choices still open: Charlatan: ability scores, Fighting Style": each name jumps to its own box. */
+function openList(open, c) {
+  if (!open.length) return null;
+  return h('div', { class: 'callout ch-pending ch-edit-open', 'data-callout': 'todo' },
+    h('div', { class: 'callout-title ch-pending-line' },
+      h('span', null, `${open.length} choice${open.length === 1 ? '' : 's'} still open:`),
+      h('span', { class: 'ch-pending-list' }, inEditOrder(open, c).map((x, i) => [i ? ', ' : '', h('button', {
+        class: 'ch-link-btn', type: 'button', 'data-fk': `go-${x.key}`, title: `Go to it (${choiceSection(x, c) === 'origin' ? 'Species & background' : 'Choices'})`,
+        onclick: () => { const box = choiceBox(x.key); if (box) showChoice(box); },
+      }, choiceLabel(x))]))));
+}
+
 // ---------- save bars (top, sticky, and bottom): flush the draft, then the same save as the sidebar ----------
 
 const isUnsaved = () => store.isDirty() || (!!E.id && hasPendingWrite(E.id));
 
-function saveBar(c, where) {
-  return h('div', { class: ['ch-savebar', `is-${where}`], 'data-savebar': where, role: where === 'top' ? 'region' : null, 'aria-label': where === 'top' ? 'Save' : null },
-    h('a', { class: 'btn', href: href(VIEW, c.id) }, icon('chevron-left'), 'Back to sheet'),
+function saveBar(c, where, openCount = 0) {
+  const next = where === 'top' && openCount > 0;
+  return h('div', { class: ['ch-savebar', `is-${where}`, next && 'has-next'], 'data-savebar': where, role: where === 'top' ? 'region' : null, 'aria-label': where === 'top' ? 'Save' : null },
+    h('a', { class: 'btn', href: href(VIEW, c.id), 'aria-label': 'Back to sheet' }, icon('chevron-left'), h('span', null, h('span', { class: 'ch-back-more' }, 'Back to '), 'sheet')),
     h('span', { class: 'spacer' }),
+    // always in reach (the top bar is sticky): the next choice still to make
+    next ? h('button', {
+      class: 'btn ch-next-choice', type: 'button', 'data-fk': 'next-choice', onclick: nextChoice,
+      title: 'Go to the next choice still to make', 'aria-label': `Next choice (${openCount} still open)`,
+    }, icon('chevron-down'), h('span', { class: 'ch-next-word', 'aria-hidden': 'true' }, 'Next choice'), h('span', { class: 'badge badge-warn', 'aria-hidden': 'true' }, String(openCount))) : null,
     h('span', { class: 'ch-save-state ui text-sm', 'data-save-state': '', role: where === 'top' ? 'status' : null }),
     h('button', { class: 'btn btn-primary', type: 'button', 'data-save-btn': '', 'data-fk': `save-${where}`, onclick: saveChanges }, icon('save'), h('span', { 'data-save-label': '' })));
 }
@@ -333,17 +390,9 @@ async function removeLevel(classId) {
   render();
 }
 
-function isOriginChoice(x, c) {
-  const bg = findEntry('background', c.background.id);
-  return /^(species|background|origin):/.test(x.key) || ['species', 'subspecies', 'background', 'origin'].includes(x.sourceType)
-    || (!!bg?.feat?.id && String(x.key).startsWith(`feat:${bg.feat.id}`) && !/@\d+/.test(String(x.key).split('/')[0]));
-}
-
-function origin({ c, s, choices }) {
-  const sp = findEntry('species', c.species.id);
-  const bg = findEntry('background', c.background.id);
-  const list = choices.filter((x) => isOriginChoice(x, c));
-  return section('origin', 'Species & background', { iconName: 'compass' },
+function origin({ c, s, choices, openIn }) {
+  const list = choices.filter((x) => choiceSection(x, c) === 'origin');
+  return section('origin', 'Species & background', { iconName: 'compass', sub: openIn.origin ? `${openIn.origin} open` : null },
     h('div', { class: 'field-grid' },
       field('Species', select([{ value: '', label: '— none —' }, ...cat('species').map((x) => ({ value: x.id, label: `${x.name}${x.origin === 'stub' ? ` (${x.source || 'stub'})` : ''}` }))], c.species.id || '', (v) => mutate((x) => {
         for (const k of Object.keys(x.choices)) if (k.startsWith('species:')) delete x.choices[k];
@@ -354,18 +403,21 @@ function origin({ c, s, choices }) {
         for (const k of Object.keys(x.choices)) if (k.startsWith('background:') || (old?.feat?.id && k.startsWith(`feat:${old.feat.id}`))) delete x.choices[k];
         x.background = { id: v || null, abilityBonuses: {} };
       }), { 'data-fk': 'e-bg' }))),
-    sp || bg ? renderChoiceGroups(list, { char: c, sheet: s, mutate }, { empty: 'Nothing to choose here.' }) : null);
+    // the starting languages are open before any species or background is picked
+    list.length ? renderChoiceGroups(list, { char: c, sheet: s, mutate, goTo: jump }) : null);
 }
 
 function abilities({ c, s }) {
   return section('abilities', 'Ability scores', { iconName: 'd20' }, renderScores({ char: c, sheet: s, mutate, ui: E.ui }));
 }
 
-function choicesSec({ c, s, choices }) {
-  const open = choices.filter((x) => !isAnswered(x, currentValue(x, c))).length;
+function choicesSec({ c, s, choices, openIn }) {
+  const open = openIn.choices;
   return section('choices', 'Choices', { iconName: 'check', sub: open ? `${open} open` : 'All made' },
-    h('p', { class: 'muted ui text-sm' }, 'Re-open any menu from your classes, levels and feats. Species and background choices are in “Species & background” above.'),
-    renderChoiceGroups(choices, { char: c, sheet: s, mutate }, { empty: 'No class choices yet: add a class first.', exclude: (x) => isOriginChoice(x, c) }));
+    h('p', { class: 'muted ui text-sm' }, 'Re-open any menu from your classes, levels and feats. Species and background choices are in ',
+      h('button', { class: 'ch-link-btn', type: 'button', onclick: () => jump('origin') }, 'Species & background'), ' above',
+      openIn.origin ? h('strong', { class: 'ch-open-note' }, ` (${openIn.origin} open there)`) : null, '.'),
+    renderChoiceGroups(choices, { char: c, sheet: s, mutate, goTo: jump }, { empty: 'No class choices yet: add a class first.', exclude: (x) => choiceSection(x, c) === 'origin' }));
 }
 
 // Skills, expertise and saves are edited in the tables below (overrides.proficiency); these stay simple add-lists.

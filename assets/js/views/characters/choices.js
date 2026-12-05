@@ -77,6 +77,28 @@ export function parseKey(key) {
   return { source: 'other' };
 }
 
+/**
+ * The Edit-all section that shows a choice: species, background (with its origin feat) and the starting
+ * languages are under "Species & background" ('origin'); everything else is under "Choices".
+ */
+export function choiceSection(choice, char) {
+  const k = String(choice?.key || '');
+  if (/^(species|background|bg|origin)[:/]/.test(k) || ['species', 'subspecies', 'background', 'origin'].includes(choice?.sourceType)) return 'origin';
+  const bg = findEntry('background', char?.background?.id);
+  return bg?.feat?.id && k.startsWith(`feat:${bg.feat.id}`) && !/@\d+/.test(k.split('/')[0]) ? 'origin' : 'choices';
+}
+
+/** Where an open choice shows on the sheet: the ability row, the skills, the proficiencies, or the features. */
+export function choiceHome(choice) {
+  const t = choice?.type;
+  if (t === 'ability-increase' || t === 'asi-or-feat') return 'abilities';
+  if (t === 'skills' || t === 'expertise' || t === 'skills-or-tools') return 'skills';
+  if (t === 'languages' || t === 'tools' || t === 'weapon-mastery') return 'proficiencies';
+  return 'features';
+}
+
+export const choiceLabel = (choice) => choice?.label || choice?.name || prettify(choice?.featureId || choice?.key);
+
 const SOURCE_ORDER = { species: 0, subspecies: 0, background: 1, origin: 1.5, class: 2, subclass: 2, option: 2, feat: 3, custom: 4 };
 
 export function groupOf(choice) {
@@ -92,6 +114,12 @@ export function groupOf(choice) {
   if (st === 'origin' || /^origin:/.test(choice.key)) return { id: 'origin', label: 'Origin', order: 1.5 };
   if (p.source === 'feat' || st === 'feat') return { id: `feat:${p.featId || choice.featKey}`, label: choice.source || `Feat: ${entryName('feat', p.featId)}`, order: 3 };
   return { id: `other:${choice.source || ''}`, label: choice.source || 'Other', order: SOURCE_ORDER[st] ?? 4 };
+}
+
+/** Choices in Edit all's order: Species & background first, then the groups as listed (Species, Background, Fighter 1…). */
+export function inEditOrder(list, char) {
+  const rank = (c) => { const g = groupOf(c); return [choiceSection(c, char) === 'origin' ? 0 : 1, g.order, g.id]; };
+  return list.map((c) => [rank(c), c]).sort(([a], [b]) => a[0] - b[0] || a[1] - b[1] || String(a[2]).localeCompare(String(b[2]))).map(([, c]) => c);
 }
 
 // ---------- option lists per type ----------
@@ -288,7 +316,7 @@ export function renderChoice(choice, ctx) {
       : h('span', { class: ['badge', answered ? 'badge-ok' : 'badge-warn'] }, answered ? 'Chosen' : 'Choose');
   if (!ctx.headless) {
     box.append(h('div', { class: 'ch-choice-head' },
-      h('span', { class: 'ch-choice-label' }, choice.label || choice.name || prettify(choice.featureId || choice.key)),
+      h('span', { class: 'ch-choice-label' }, choiceLabel(choice)),
       choice.changeable ? h('span', { class: 'badge', title: 'You can change this later' }, `changeable: ${prettify(choice.changeable)}`) : null,
       h('span', { class: 'spacer' }),
       status));
@@ -360,7 +388,7 @@ function renderSinglePick(choice, value, options, ctx) {
   const cur = readIds(value)[0] ?? '';
   if (options.length > 40 || options.some((o) => o.entry && o.description)) return renderPickerButton(choice, value, 1, options, ctx);
   return select([{ value: '', label: '— choose —' }, ...options.map((o) => ({ value: o.id, label: `${o.name}${o.meta ? ` (${o.meta})` : ''}`, disabled: o.disabled && o.id !== cur }))],
-    cur, (v) => setChoice(choice, ctx, encode(choice, v ? [v] : [])), { 'data-fk': `sel:${choice.key}` });
+    cur, (v) => setChoice(choice, ctx, encode(choice, v ? [v] : [])), { class: ['select', cur === '' && 'is-need'], 'data-fk': `sel:${choice.key}` });
 }
 
 function renderMultiPick(choice, value, count, options, ctx) {
@@ -404,9 +432,27 @@ function renderPickerButton(choice, value, count, options, ctx) {
     picked.length ? h('div', { class: 'row ch-chip-row' }, picked.map((o) => h('span', { class: 'chip' },
       o.entry ? h('button', { class: 'ch-link-btn', type: 'button', onclick: () => entryModal(o.entry) }, o.name) : o.name,
       h('button', { class: 'chip-x', type: 'button', 'aria-label': `Remove ${o.name}`, onclick: () => setChoice(choice, ctx, encode(choice, ids.filter((x) => x !== o.id))) }, icon('close'))))) : null,
-    h('button', { class: 'btn btn-sm', type: 'button', onclick: open, 'data-fk': `pick:${choice.key}` }, icon(picked.length ? 'edit' : 'plus'),
+    // the button still waiting for picks is marked (is-need), like an empty menu
+    h('button', { class: ['btn', 'btn-sm', picked.length < count && options.length && 'is-need'], type: 'button', onclick: open, 'data-fk': `pick:${choice.key}` }, icon(picked.length ? 'edit' : 'plus'),
       picked.length ? (count > 1 ? `Change (${picked.length}/${count})` : 'Change') : count > 1 ? `Choose ${count}` : 'Choose…'),
-    !options.length ? h('span', { class: 'field-hint' }, 'Nothing to choose from yet (check level, spell list or prerequisites).') : null);
+    !options.length ? emptyHint(choice, ctx) : null);
+}
+
+/**
+ * Why a picker is empty. A spell pick that draws on the character's own spells (Agonizing Blast's cantrip, Spell
+ * Mastery, Signature Spells) says what to learn first; in Edit all (ctx.goTo) it links to the Spells section.
+ */
+function emptyHint(choice, ctx) {
+  const own = choice.type === 'spells' && (choice.known || choice.list === 'spellbook');
+  if (!own) return h('span', { class: 'field-hint' }, 'Nothing to choose from yet (check level, spell list or prerequisites).');
+  const lvl = Number(choice.level);
+  const kind = lvl === 0 ? 'cantrip' : lvl > 0 ? `level ${lvl} spell` : 'spell';
+  const cls = Array.isArray(choice.list) ? choice.list.map((id) => entryName('class', id)).join(' or ') : '';
+  const text = choice.list === 'spellbook'
+    ? `Your spellbook has no ${kind}s to pick from yet: add some under Spells first.`
+    : `This picks from the ${cls ? `${cls} ` : ''}${kind}s you know: learn one under Spells first.`;
+  return h('span', { class: 'field-hint' }, text,
+    ctx.goTo ? [' ', h('button', { class: 'ch-link-btn', type: 'button', onclick: () => ctx.goTo('spells') }, 'Go to Spells')] : null);
 }
 
 function renderRadioCards(choice, value, options, ctx) {
@@ -483,15 +529,16 @@ export function abilityIncrease(spec, value, onChange, ctx) {
       onChange(next);
     };
     return h('div', { class: ['ch-asi-row', mine && 'is-on'] },
-      h('span', { class: 'ch-asi-name' }, a.full),
+      h('span', { class: 'ch-asi-name' }, h('span', { class: 'ch-asi-full' }, a.full), h('span', { class: 'ch-asi-short', title: a.full }, a.name)),
       h('span', { class: 'ch-asi-score num' }, String(base), mine ? h('span', { class: 'accent' }, ` → ${base + mine}`) : null),
       h('span', { class: 'ch-stepper' },
         h('button', { class: 'btn-icon btn-sm', type: 'button', disabled: mine <= 0, 'aria-label': `Lower ${a.full}`, onclick: () => set(mine - 1), 'data-fk': `asi:${spec.key || ''}:${a.id}:-` }, icon('minus')),
         h('span', { class: 'ch-asi-val num' }, `+${mine}`),
-        h('button', { class: 'btn-icon btn-sm', type: 'button', disabled: !canUp, 'aria-label': `Raise ${a.full}`, onclick: () => set(mine + 1), 'data-fk': `asi:${spec.key || ''}:${a.id}:+` }, icon('plus'))));
+        h('button', { class: ['btn-icon', 'btn-sm', canUp && 'is-need'], type: 'button', disabled: !canUp, 'aria-label': `Raise ${a.full}`, onclick: () => set(mine + 1), 'data-fk': `asi:${spec.key || ''}:${a.id}:+` }, icon('plus'))));
   });
   return h('div', { class: 'ch-asi' },
-    h('div', { class: 'ch-asi-left ui text-sm' }, left > 0 ? `${left} point${left === 1 ? '' : 's'} to spend` : 'All points spent', ` · max ${cap}`, maxPer < points ? ` · up to +${maxPer} each` : ''),
+    // points still to spend, and every + that can take one, are marked
+    h('div', { class: 'ch-asi-left ui text-sm' }, h('span', { class: left > 0 ? 'is-need' : null }, left > 0 ? `${left} point${left === 1 ? '' : 's'} to spend` : 'All points spent'), ` · max ${cap}`, maxPer < points ? ` · up to +${maxPer} each` : ''),
     rows);
 }
 
