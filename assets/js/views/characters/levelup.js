@@ -11,7 +11,7 @@ import {
   cat, findEntry, entryName, derive, levelUpPlan, applyLevelUp, canMulticlass, allChoices, pendingChoices, R, engine, rules as engineRules,
   levelDown as bridgeLevelDown,
 } from './bridge.js';
-import { renderChoiceGroups, isAnswered, currentValue, valueNames } from './choices.js';
+import { renderChoiceGroups, isAnswered, currentValue, valueNames, revealChoice, openChoicesLine } from './choices.js';
 import { md, rollDie, fmt } from './widgets.js';
 import { xpStatus, xpForLevel, setXp, lastLeveledClass, xpAfterLevelChange } from './engine-xp.js';
 
@@ -26,15 +26,25 @@ export function levelUpFlow(char, { onApply, fromXp = true } = {}) {
   const total = fromXp && due > 1 ? due : 1;
   const step = (doc, index) => openLevelUp(doc, {
     chain: total > 1 ? { index, total } : null,
-    onApply: (next) => {
-      onApply?.(next);
+    onApply: (next, info) => {
+      onApply?.(next, info);
       if (index < total && xpStatus(next, R()).due > 0 && totalLevel(next) < 20) setTimeout(() => step(next, index + 1), 60);
     },
   });
   return step(char, 1);
 }
 
-/** openLevelUp(char, {onApply(nextChar), classId, chain:{index,total}}) */
+/**
+ * "Left open: Paladin subclass." for the level-up toast: the choices a new level opened and Apply left unmade
+ * (onApply's second argument, `{ leftOpen }`). Empty when all are made.
+ */
+export function leftOpenText(leftOpen = []) {
+  if (!leftOpen.length) return '';
+  const names = leftOpen.map((c) => c.label || c.name || prettify(c.featureId || c.key));
+  return ` Left open: ${names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')}.`;
+}
+
+/** openLevelUp(char, {onApply(nextChar, {leftOpen}), classId, chain:{index,total}}) */
 export function openLevelUp(char, { onApply, classId: preset, chain = null } = {}) {
   const total = totalLevel(char);
   if (total >= 20) { toast('Already level 20.'); return null; }
@@ -48,6 +58,14 @@ export function openLevelUp(char, { onApply, classId: preset, chain = null } = {
   st.raiseXp = milestone && xs.xp < need;
   const body = h('div', { class: 'ch-lu' });
   const applyBtn = { label: 'Apply level', kind: 'primary', onClick: () => apply() };
+  // in the footer, always in sight: the next open choice (after the focused one, wrapping), shown while any is open
+  const nextBtn = h('button', { class: 'btn btn-ghost ch-lu-next', type: 'button', hidden: true, onclick: () => nextOpen() });
+  function nextOpen() {
+    const boxes = [...body.querySelectorAll('.ch-choice.is-pending')];
+    const cur = document.activeElement?.closest?.('.ch-choice');
+    const after = cur ? boxes.find((b) => cur.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+    revealChoice(after || boxes[0]);
+  }
 
   function build() {
     if (!st.classId) { st.plan = null; st.work = null; return; }
@@ -126,7 +144,13 @@ export function openLevelUp(char, { onApply, classId: preset, chain = null } = {
       st.error ? h('div', { class: 'callout', 'data-callout': 'warning' }, h('div', { class: 'callout-title' }, 'This level can’t be taken'), h('div', { class: 'callout-content' }, h('p', null, st.error))) : null,
       st.plan && st.work ? planView(s, choices, unanswered) : st.error ? null : h('p', { class: 'muted' }, 'Pick a class to see what this level brings.'));
     const btn = body.closest('.modal')?.querySelector('.modal-foot .btn-primary');
-    if (btn) { btn.disabled = !st.work; btn.textContent = unanswered ? `Apply level (${unanswered} choice${unanswered === 1 ? '' : 's'} open)` : 'Apply level'; }
+    if (btn) { btn.disabled = !st.work; mount(btn, 'Apply level', unanswered ? h('span', { class: 'ch-lu-apply-open' }, ` (${unanswered} choice${unanswered === 1 ? '' : 's'} open)`) : null); }
+    const foot = btn?.parentElement;
+    if (foot && !nextBtn.isConnected) foot.prepend(nextBtn);
+    nextBtn.hidden = !unanswered;
+    mount(nextBtn, icon('chevron-down'), h('span', { class: 'ch-lu-next-word' }, unanswered > 1 ? 'Next choice' : 'Go to choice'), h('span', { class: 'badge badge-warn' }, String(unanswered)));
+    nextBtn.title = `${unanswered > 1 ? 'Next' : 'Go to the'} open choice (${unanswered} open)`;
+    nextBtn.setAttribute('aria-label', nextBtn.title);
   }
 
   function classOptions() {
@@ -160,6 +184,7 @@ export function openLevelUp(char, { onApply, classId: preset, chain = null } = {
       h('div', { class: 'ch-lu-summary' },
         h('span', { class: 'ch-lu-big' }, `${cls?.name || prettify(st.classId)} ${p.newLevel}`),
         h('span', { class: 'muted' }, `Character level ${total + 1} · Proficiency ${fmt(s?.profBonus ?? 2)}`)),
+      openChoicesLine(choices, st.work, body), // the choices sit at the bottom of a long dialog
       h('div', { class: 'ch-lu-hp panel' },
         h('div', { class: 'panel-body stack stack-sm' },
           h('h3', { class: 'ch-mini-head' }, `Hit points · d${p.hitDie}`),
@@ -190,7 +215,9 @@ export function openLevelUp(char, { onApply, classId: preset, chain = null } = {
     if (!st.work) return false;
     let next = st.work;
     if (milestone && st.raiseXp && xs.xp < need) next = setXp(next, need, { note: `Milestone: level ${total + 1}` });
-    onApply?.(next);
+    let leftOpen = [];
+    try { leftOpen = pendingChoices(next).filter((c) => !st.beforePending.has(c.key)); } catch { leftOpen = []; }
+    onApply?.(next, { leftOpen });
     return true;
   }
 

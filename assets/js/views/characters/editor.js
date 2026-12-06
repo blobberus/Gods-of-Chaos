@@ -12,7 +12,7 @@ import {
   ready, isReady, onReady, cat, findEntry, entryName, derive, allChoices, skillList, toolList, languageList, profName, R,
   openPicker, openEntryEditor, describeModifiers, modifiersSummary, entrySubtitle, levelDown,
 } from './bridge.js';
-import { renderChoiceGroups, isAnswered, currentValue, choiceSection, choiceLabel, inEditOrder } from './choices.js';
+import { renderChoiceGroups, isAnswered, currentValue, choiceSection, choiceLabel, choiceHome, inEditOrder, revealChoice, openChoicesLine } from './choices.js';
 import { renderScores } from './scores.js';
 import { rerender, section, portraitField, md, fmt, chip, modifiersEditor, cleanModifiers, loading, entryModal, entryDetails } from './widgets.js';
 import { openLevelUp } from './levelup.js';
@@ -28,7 +28,7 @@ import {
 } from './skin.js'; // Sheet style section
 // XP set here opens Level Up when it crosses a threshold (same as the sheet's XP window)
 import { setXp, xpLevelsCrossed, xpStatus, charLevel } from './engine-xp.js';
-import { levelUpFlow } from './levelup.js';
+import { levelUpFlow, leftOpenText } from './levelup.js';
 import { TAGS as SMART_TAGS, normalizeTags as normSmartTags } from './engine-tags.js'; // manual tags on custom abilities
 import { removeAbilityFavorites, dropSpellFavorite, spellFavKey } from './engine-favs.js'; // a removed ability / spell drops its sheet star
 
@@ -100,13 +100,7 @@ function showChoice(box) {
   E.lastChoice = key;
   const sec = box.closest('[data-sec]')?.dataset.sec || 'choices';
   history.replaceState(null, '', `${href(VIEW, E.id, 'edit')}?s=${sec}&c=${encodeURIComponent(key)}`);
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  box.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
-  box.classList.remove('ch-flash');
-  void box.offsetWidth; // restart the flash
-  box.classList.add('ch-flash');
-  box.setAttribute('tabindex', '-1');
-  box.focus({ preventScroll: true });
+  revealChoice(box);
 }
 
 function mutate(fn, { redraw = true } = {}) {
@@ -125,7 +119,8 @@ function render() {
   const open = choices.filter((x) => !isAnswered(x, currentValue(x, c)));
   const openIn = { origin: 0, choices: 0 };
   for (const x of open) openIn[choiceSection(x, c)] += 1;
-  const ctx = { c, s, computed, choices, openIn };
+  const toPick = spellsToPick(s); // cantrips / prepared spells under each caster's limit: the Spells badge
+  const ctx = { c, s, computed, choices, openIn, toPick };
   rerender(E.root, () => mount(E.root,
     h('header', { class: 'view-head' },
       h('h1', { class: 'view-title' }, `Edit ${c.name || 'character'}`),
@@ -133,9 +128,10 @@ function render() {
     saveBar(c, 'top', open.length),
     h('div', { class: 'ch-editor' },
       h('nav', { class: 'ch-editor-nav', 'aria-label': 'Edit sections' }, h('ul', { role: 'list' }, SECTIONS.map(([id, label]) => {
-        const n = openIn[id] || 0;
+        const n = id === 'spells' ? toPick : openIn[id] || 0;
+        const what = id === 'spells' ? `spell${n === 1 ? '' : 's'} still to pick` : `choice${n === 1 ? '' : 's'} still open here`;
         return h('li', null, h('button', { class: 'nav-item', type: 'button', onclick: () => { history.replaceState(null, '', `${href(VIEW, c.id, 'edit')}?s=${id}`); jump(id); } },
-          label, n ? h('span', { class: 'badge badge-warn', title: `${n} choice${n === 1 ? '' : 's'} still open here` }, String(n)) : null));
+          label, n ? h('span', { class: 'badge badge-warn', title: `${n} ${what}` }, String(n)) : null));
       }))),
       h('div', { class: 'ch-editor-main stack-lg stack' },
         openList(open, c),
@@ -227,7 +223,7 @@ function changeXp(v) {
   toast(`${next.name || 'The character'} reached level ${st.xpLevel}${st.due > 1 ? ` (${st.due} levels to take)` : ''}!`, { type: 'success', timeout: 5000 });
   setTimeout(() => {
     flushPersist(next.id);
-    levelUpFlow(E.char, { fromXp: true, onApply: (lv) => { E.char = lv; persist(lv); render(); toast(`Now level ${totalLevel(lv)}.`, { type: 'success' }); } });
+    levelUpFlow(E.char, { fromXp: true, onApply: (lv, info) => { E.char = lv; persist(lv); render(); toast(`Now level ${totalLevel(lv)}.${leftOpenText(info?.leftOpen)}`, { type: 'success', timeout: info?.leftOpen?.length ? 6000 : 3500 }); } });
   }, 0);
 }
 
@@ -339,7 +335,7 @@ function classes({ c, s }) {
   const total = totalLevel(c);
   return section('classes', 'Classes & levels', {
     iconName: 'level-up',
-    actions: [h('button', { class: 'btn btn-sm', type: 'button', disabled: total >= 20, onclick: () => { flushPersist(c.id); openLevelUp(E.char, { onApply: (next) => { E.char = next; persist(next); render(); toast(`Now level ${totalLevel(next)}.`, { type: 'success' }); } }); } }, icon('level-up'), total ? 'Level up…' : 'Add a class…')],
+    actions: [h('button', { class: 'btn btn-sm', type: 'button', disabled: total >= 20, onclick: () => { flushPersist(c.id); openLevelUp(E.char, { onApply: (next, info) => { E.char = next; persist(next); render(); toast(`Now level ${totalLevel(next)}.${leftOpenText(info?.leftOpen)}`, { type: 'success', timeout: info?.leftOpen?.length ? 6000 : 3500 }); } }); } }, icon('level-up'), total ? 'Level up…' : 'Add a class…')],
   },
   c.classes.length ? c.classes.map((row, ci) => {
     const cls = findEntry('class', row.id);
@@ -407,8 +403,10 @@ function origin({ c, s, choices, openIn }) {
     list.length ? renderChoiceGroups(list, { char: c, sheet: s, mutate, goTo: jump }) : null);
 }
 
-function abilities({ c, s }) {
-  return section('abilities', 'Ability scores', { iconName: 'd20' }, renderScores({ char: c, sheet: s, mutate, ui: E.ui }));
+function abilities({ c, s, choices }) {
+  // ability increases still to place (a background's +2/+1, an ASI) are made in Species & background or Choices
+  const notice = openChoicesLine(inEditOrder(choices.filter((x) => choiceHome(x) === 'abilities'), c), c, null, { box: false, go: (x) => jump(choiceSection(x, c), x.key) });
+  return section('abilities', 'Ability scores', { iconName: 'd20', notice }, renderScores({ char: c, sheet: s, mutate, ui: E.ui, bgWhere: 'Species & background' }));
 }
 
 function choicesSec({ c, s, choices, openIn }) {
@@ -528,9 +526,12 @@ function profOptions(kind) {
   }
 }
 
-function proficiencies({ c, s }) {
+function proficiencies({ c, s, choices }) {
+  // open skill, language, tool and mastery choices are made in Species & background or Choices; ticking here overrides
+  const home = (x) => choiceHome(x) === 'skills' || choiceHome(x) === 'proficiencies';
+  const notice = openChoicesLine(inEditOrder(choices.filter(home), c), c, null, { box: false, go: (x) => jump(choiceSection(x, c), x.key) });
   return section('proficiencies', 'Proficiencies', {
-    iconName: 'book-open', sub: 'Tick or untick any skill or saving throw, including ones your class, background, species or feats grant.',
+    iconName: 'book-open', sub: 'Tick or untick any skill or saving throw, including ones your class, background, species or feats grant.', notice,
     actions: [h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: resetAllProficiency }, icon('undo'), 'Reset all to rules')],
   },
   profTables({ c, s }),
@@ -573,7 +574,9 @@ function feats({ c, s }) {
     granted.length ? h('p', { class: 'ui text-sm' }, h('strong', null, 'All feats on the sheet: '), [...new Set(granted.map((f) => f.name))].join(', ')) : null);
 }
 
-function spells({ c, s }) {
+const spellsToPick = (s) => s.spellcasting.reduce((n, sc) => n + Math.max(0, (sc.cantrips || 0) - (sc.cantripCount || 0)) + Math.max(0, (sc.prepared || 0) - (sc.preparedCount || 0)), 0);
+
+function spells({ c, s, toPick }) {
   const casters = s.spellcasting.map((x) => x.class);
   const classOpts = [{ value: '', label: '— other —' }, ...[...new Set([...casters, ...c.classes.map((r) => r.id)])].map((id) => ({ value: id, label: entryName('class', id) }))];
   const add = async () => {
@@ -581,7 +584,13 @@ function spells({ c, s }) {
     const picked = [].concat(res || []).filter(Boolean);
     if (picked.length) mutate((x) => { picked.forEach((e) => x.spells.push({ id: e.id, class: casters[0] || null, prepared: true, always: false })); });
   };
-  return section('spells', 'Spells', { iconName: 'sparkle', actions: [h('button', { class: 'btn btn-sm', type: 'button', onclick: add }, icon('plus'), 'Add spells')] },
+  // each caster's counts as on the sheet's Spells tab; what is still to pick in the warning color
+  const cnt = (label, k, max, verb) => (max ? h('span', { class: k < max ? 'ch-open-note' : k > max ? 'danger-text' : 'muted' },
+    `${label} ${k}/${max}${k < max ? ` · ${max - k} to ${verb}` : ''}`) : null);
+  const counts = s.spellcasting.filter((sc) => sc.cantrips || sc.prepared).map((sc) => h('p', { class: 'ui text-sm ch-edit-spell-counts' },
+    h('strong', null, entryName('class', sc.class)), cnt('Cantrips', sc.cantripCount || 0, sc.cantrips, 'learn'), cnt('Prepared', sc.preparedCount || 0, sc.prepared, 'prepare')));
+  return section('spells', 'Spells', { iconName: 'sparkle', sub: toPick ? `${toPick} to pick` : null, actions: [h('button', { class: 'btn btn-sm', type: 'button', onclick: add }, icon('plus'), 'Add spells')] },
+    counts.length ? counts : null,
     c.spells.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table table-dense' },
       h('thead', null, h('tr', null, h('th', null, 'Spell'), h('th', { class: 'num' }, 'Level'), h('th', null, 'Class'), h('th', { class: 'center' }, 'Prepared'), h('th', { class: 'center' }, 'Always'), h('th', { class: 'cell-actions' }, h('span', { class: 'sr-only' }, 'Remove')))),
       h('tbody', null, c.spells.map((sp, i) => {

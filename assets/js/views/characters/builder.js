@@ -13,7 +13,7 @@ import {
   ready, isReady, cat, findEntry, entryName, derive, allChoices, newCharacter, canMulticlass, skillName, R, entrySubtitle, onReady,
   availableSpells,
 } from './bridge.js';
-import { renderChoiceGroups, isAnswered, currentValue } from './choices.js';
+import { renderChoiceGroups, isAnswered, currentValue, openChoicesLine, choiceHome, revealChoice } from './choices.js';
 import { renderScores, setMethod } from './scores.js';
 import { rerender, portrait, portraitField, md, fmt, rollDie, loading, entryModal, entryDetails } from './widgets.js';
 
@@ -186,7 +186,11 @@ function summary({ char: c, sheet: s, open }) {
         s.abilities[a.id].saveProf ? h('span', { class: 'ch-save-dot', title: 'Saving throw proficiency' }) : null))),
       profSkills.length ? h('p', { class: 'ui text-sm' }, h('strong', null, 'Skills: '), profSkills.join(', ')) : null,
       s.languages.length ? h('p', { class: 'ui text-sm' }, h('strong', null, 'Languages: '), s.languages.map((l) => (R().languages || []).find((x) => x.id === l)?.name || prettify(l)).join(', ')) : null,
-      totalOpen ? h('p', { class: 'ui text-sm' }, h('span', { class: 'badge badge-warn' }, `${totalOpen} open`), ' choices left — fine to finish later.') : h('p', { class: 'ui text-sm muted' }, 'No open choices.'),
+      totalOpen ? h('p', { class: 'ui text-sm' }, h('span', { class: 'badge badge-warn' }, `${totalOpen} open`), ' choices left — fine to finish later: ',
+        // each step with open choices, a jump to that step
+        STEPS.map((st, i) => [st, i]).filter(([st]) => open[st.id]).map(([st, i], k) => [k ? ', ' : null,
+          h('button', { class: 'ch-link-btn', type: 'button', 'data-fk': `sum-open-${st.id}`, onclick: () => go(i) }, `${st.label} (${open[st.id]})`)]), '.')
+        : h('p', { class: 'ui text-sm muted' }, 'No open choices.'),
       s.warnings.length ? h('details', { class: 'ui text-sm' }, h('summary', { class: 'muted' }, `${s.warnings.length} note${s.warnings.length === 1 ? '' : 's'}`), h('ul', null, s.warnings.slice(0, 12).map((w) => h('li', null, String(w))))) : null));
 }
 
@@ -264,6 +268,7 @@ const STEP_RENDER = {
     const list = filterBy(cat('species'), B.q.species);
     const sel = findEntry('species', c.species.id);
     return [
+      sel ? openChoicesLine(parts.species, c, B.root) : null, // the boxes sit under the species cards
       searchBox('species', 'Search species'),
       h('div', { class: 'ch-cards ch-pick-cards' }, list.map((sp) => {
         const on = sp.id === c.species.id;
@@ -291,6 +296,7 @@ const STEP_RENDER = {
     const list = filterBy(cat('background'), B.q.background);
     const sel = findEntry('background', c.background.id);
     return [
+      sel ? openChoicesLine(parts.background, c, B.root) : null, // the boxes sit under the background cards
       searchBox('background', 'Search backgrounds'),
       h('div', { class: 'ch-cards ch-pick-cards' }, list.map((bg) => {
         const on = bg.id === c.background.id;
@@ -325,8 +331,18 @@ const STEP_RENDER = {
     ];
   },
 
-  abilities({ char: c, sheet: s }) {
-    return renderScores({ char: c, sheet: s, mutate: (fn) => { B.ui.scoresTouched = true; mutate(fn); }, ui: B.ui });
+  abilities({ char: c, sheet: s, parts }) {
+    // ability increases still to place (the background's +2/+1, an ASI) are made in the Background / Class choices steps
+    const stepOf = [['species', parts.species], ['background', parts.background], ['subclass', parts.subclass], ['choices', parts.rest]];
+    const toPlace = stepOf.flatMap(([, list]) => list.filter((x) => choiceHome(x) === 'abilities'));
+    const goTo = (x) => {
+      go(STEPS.findIndex((st) => st.id === stepOf.find(([, list]) => list.includes(x))[0]));
+      revealChoice(B.root.querySelector(`.ch-choice[data-choice="${CSS.escape(x.key)}"]`));
+    };
+    return [
+      openChoicesLine(toPlace, c, null, { go: goTo }),
+      renderScores({ char: c, sheet: s, mutate: (fn) => { B.ui.scoresTouched = true; mutate(fn); }, ui: B.ui }),
+    ];
   },
 
   choices({ char: c, parts }) {

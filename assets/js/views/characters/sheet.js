@@ -13,9 +13,9 @@ import {
   derive, allChoices, findEntry, entryName, skillList, profName, conditionList, masteryInfo, propertyInfo, R,
   openPicker, openEntryEditor, renderEntry, longRest, shortRest, describeModifiers, onReady, isReady, ready, availableSpells, cat,
 } from './bridge.js';
-import { renderChoice, valueNames, currentValue, choiceSection, choiceLabel, choiceHome, readIds, countOf, LIST_TYPES } from './choices.js';
+import { renderChoice, valueNames, currentValue, choiceSection, choiceLabel, choiceHome, readIds, countOf, optionsFor, LIST_TYPES } from './choices.js';
 import { rerender, pips, statBox, section, md, mdInline, portrait, entryModal, chip, hpBar, fmt, rollDie, bonusTerm } from './widgets.js';
-import { levelUpFlow, openLevelDown } from './levelup.js';
+import { levelUpFlow, openLevelDown, leftOpenText } from './levelup.js';
 // XP / level and spell (v2) helpers — own import lines (aliased) so they never clash with the shared ones above
 import { xpMeter, openXpWindow, levelsDue } from './xp.js';
 import { spellStats, spellIssues, addSpellIssues, rollDice, shortCastingTime, shortRange, spellFxKeys, spellPasses, spellFilterOptions } from './engine-spells.js';
@@ -339,7 +339,12 @@ function nav(s) {
   const el = h('nav', { class: ['ch-nav', comp && 'is-companion', NAV.stuck && 'is-stuck'], 'aria-label': comp ? 'Paper Companion sections' : 'Sheet sections' },
     h('a', { class: 'btn-icon btn-sm ch-nav-back', href: href(VIEW), title: 'All characters', 'aria-label': 'All characters' }, icon('chevron-left')),
     comp ? h('span', { class: 'ch-nav-mode', title: 'Only what changes in play. Everything else is on the full sheet and the printed Major points.' }, icon('companion'), 'Paper Companion') : null,
-    h('div', { class: 'ch-nav-chips' }, items.map(([id, label]) => h('button', { class: 'chip', type: 'button', onclick: () => goSection(id) }, label))),
+    h('div', { class: 'ch-nav-chips' }, items.map(([id, label]) => {
+      // a dot on the chips whose section has open choices (or spells to pick), so they show from anywhere on the sheet
+      const n = comp ? 0 : id === 'spells' ? spellsToPickCount(c, s) : ['abilities', 'skills', 'features'].includes(id) ? s.pending.filter((p) => choiceHome(p) === id).length : 0;
+      return h('button', { class: ['chip', n && 'has-open'], type: 'button', title: n ? `${n} ${id === 'spells' ? 'to pick' : 'open'} here` : null, onclick: () => goSection(id) },
+        label, n ? [h('span', { class: 'ch-nav-dot', 'aria-hidden': 'true' }), h('span', { class: 'sr-only' }, ` (${n} ${id === 'spells' ? 'to pick' : 'open'})`)] : null);
+    })),
     h('button', {
       class: 'ch-nav-who', type: 'button', title: 'Back to the top',
       onclick: () => (S.root.closest('.view') || window).scrollTo({ top: 0, behavior: 'smooth' }),
@@ -574,8 +579,27 @@ function profTitle(level, info) {
   return [word, level !== 'none' && level !== 'half' && src.length ? `from ${src.join(', ')}` : '', changed ? '(changed in Edit all)' : ''].filter(Boolean).join(' ');
 }
 
+/**
+ * Abilities that can still take a point of an open increase (a background's +2/+1, an Ability Score Improvement or a
+ * feat's +1): {abilityId: choice}. Below the choice's cap, and below its most per ability.
+ */
+function abilityRoom(c, s) {
+  const out = {};
+  for (const p of s.pending) {
+    if (p.type !== 'ability-increase' && p.type !== 'asi-or-feat') continue;
+    const v = currentValue(p, c) || {};
+    const put = (p.type === 'asi-or-feat' ? v.asi : v) || {};
+    const from = p.from?.length ? p.from : ABILITIES.map((a) => a.id);
+    const per = Number(p.maxPerAbility ?? p.points ?? 2);
+    const max = Number(p.max ?? 20);
+    for (const a of from) if (!out[a] && (s.abilities[a]?.score ?? 10) < max && (Number(put[a]) || 0) < per) out[a] = p;
+  }
+  return out;
+}
+
 function abilities(c, s) {
   const saves = s.proficiencyInfo?.saves || {};
+  const room = abilityRoom(c, s);
   // " & saving throws" is hidden on narrow phones (characters.css), kept for screen readers, so the head is one row
   return section('abilities', ['Abilities', h('span', { class: 'ch-title-more' }, ' & saving throws')], {
     iconName: 'd20', attrs: accentAttrs(c), className: 'ch-sec-abils', sub: isTouch() ? 'Tap to roll.' : 'Click to roll.',
@@ -586,7 +610,12 @@ function abilities(c, s) {
   h('div', { class: 'ch-abils', 'data-sec': 'saves' }, ABILITIES.map((a) => {
     const x = s.abilities[a.id];
     const check = x.check ?? x.mod;
-    return h('div', { class: 'ch-abil', 'data-stat': a.id },
+    const open = room[a.id]; // an open increase this ability can still take
+    return h('div', { class: ['ch-abil', open && 'is-open'], 'data-stat': a.id },
+      open ? h('button', {
+        class: 'ch-abil-open', type: 'button', 'data-fk': `abil-open-${a.id}`, title: `${choiceLabel(open)}: ${a.full} can take a point`,
+        'aria-label': `${choiceLabel(open)}: ${a.full} can take a point. Choose`, onclick: () => openChoice(open),
+      }, icon('plus')) : null,
       h('button', { class: 'ch-abil-check', type: 'button', onclick: () => rollToast(`${a.full} check`, check) },
         h('span', { class: 'ch-abil-name' }, h('span', { class: 'sr-only' }, 'Roll '),
           h('span', { class: 'ch-ab-full' }, a.full), h('span', { class: 'ch-ab-short', 'aria-hidden': 'true' }, a.name), h('span', { class: 'sr-only' }, ' check, score below')),
@@ -659,8 +688,32 @@ function skillModal(sk) {
 
 // Compact skill list (D&D Beyond sizing): mark · ability · name · bonus box. "Proficient only" folds it (per device).
 // The name opens the skill's menu (Favorite toggle); favorites are listed first and stay when folded.
+/**
+ * Skills an open skill choice can still take: {skillId: choice}. A proficiency choice offers the skills not yet
+ * proficient; an Expertise choice the proficient ones without expertise (`expertise` = true). A "any skill" choice
+ * (Skillful: more than 10 to take) marks none: every row would light up, and its notice says enough.
+ */
+function skillRoom(c, s, { expertise = false } = {}) {
+  const out = {};
+  for (const p of s.pending) {
+    if (expertise ? p.type !== 'expertise' : p.type !== 'skills' && p.type !== 'skills-or-tools') continue;
+    if (countOf(p, s) - readIds(currentValue(p, c)).length <= 0) continue;
+    let opts = [];
+    try { opts = optionsFor(p, { char: c, sheet: s }); } catch { opts = []; }
+    const can = opts.filter((o) => {
+      const x = s.skills[o.id];
+      return !o.disabled && x && (expertise ? x.prof && !x.expertise : !x.prof);
+    });
+    if (can.length > 10) continue;
+    for (const o of can) if (!out[o.id]) out[o.id] = p;
+  }
+  return out;
+}
+
 function skills(c, s) {
   const info = s.proficiencyInfo?.skills || {};
+  const room = skillRoom(c, s); // the hollow mark of a skill an open choice can take becomes a "+" that opens it
+  const expRoom = skillRoom(c, s, { expertise: true }); // a proficient one an Expertise choice can take: a ringed mark
   const level = (x) => (x.expertise ? 'expertise' : x.prof ? 'proficient' : x.half ? 'half' : 'none');
   const favs = favSet(c, 'skills');
   const all = favoritesFirst(skillList().map((sk) => ({ sk, x: s.skills[sk.id] })), ({ sk }) => favs.has(sk.id));
@@ -676,8 +729,16 @@ function skills(c, s) {
       h('a', { class: 'btn-icon btn-sm', href: editHref('proficiencies'), title: 'Change proficiency and expertise (Edit all)', 'aria-label': 'Change skill proficiencies' }, icon('edit'))],
   },
   h('div', { class: 'ch-skl-head ui', 'aria-hidden': 'true' }, h('span', null, 'Prof'), h('span', null, 'Mod'), h('span', null, 'Skill'), h('span', null, 'Bonus')),
-  h('ul', { class: 'ch-skl', role: 'list', 'aria-label': 'Skills' }, rows.map(({ sk, x }) => h('li', { class: ['ch-skl-row', x.prof && 'is-prof', favs.has(sk.id) && 'is-fav'], 'data-stat': sk.id },
-    profMark(level(x), { title: profTitle(level(x), info[sk.id]) }),
+  h('ul', { class: 'ch-skl', role: 'list', 'aria-label': 'Skills' }, rows.map(({ sk, x }) => h('li', { class: ['ch-skl-row', x.prof && 'is-prof', favs.has(sk.id) && 'is-fav', (room[sk.id] || expRoom[sk.id]) && 'is-open'], 'data-stat': sk.id },
+    room[sk.id] ? h('button', {
+      class: 'ch-skl-open', type: 'button', 'data-fk': `skl-open-${sk.id}`, title: `${choiceLabel(room[sk.id])}: you can pick ${sk.name}`,
+      'aria-label': `${choiceLabel(room[sk.id])}: you can pick ${sk.name}. Choose`, onclick: () => openChoice(room[sk.id]),
+    }, icon('plus'))
+      : expRoom[sk.id] ? h('button', {
+        class: 'ch-skl-exp', type: 'button', 'data-fk': `skl-exp-${sk.id}`, title: `${choiceLabel(expRoom[sk.id])}: ${sk.name} can take expertise`,
+        'aria-label': `Proficient in ${sk.name}. ${choiceLabel(expRoom[sk.id])}: it can take expertise. Choose`, onclick: () => openChoice(expRoom[sk.id]),
+      }, profMark(level(x)))
+        : profMark(level(x), { title: profTitle(level(x), info[sk.id]) }),
     h('span', { class: 'ch-skl-ab ui' }, String(x.ability || sk.ability).toUpperCase()),
     h('button', { class: 'ch-skl-name', type: 'button', title: `${sk.name}: details and Favorite`, 'data-fk': `skl-${sk.id}`, onclick: () => skillModal(sk) },
       favs.has(sk.id) ? favMark() : null, sk.name),
@@ -685,6 +746,8 @@ function skills(c, s) {
   h('p', { class: 'ch-plegend ui text-xs' },
     h('span', null, profMark('proficient'), 'Proficient'), h('span', null, profMark('expertise'), 'Expertise'),
     all.some(({ x }) => x.half) ? h('span', null, profMark('half'), 'Half') : null,
+    Object.keys(room).length ? h('span', null, h('span', { class: 'ch-skl-open', 'aria-hidden': 'true' }, icon('plus')), 'Can pick (open choice)') : null,
+    Object.keys(expRoom).length ? h('span', null, h('span', { class: 'ch-skl-exp', 'aria-hidden': 'true' }, profMark('proficient')), 'Can take expertise') : null,
     folded ? h('span', null, `${all.length - rows.length} more hidden`) : null));
 }
 
@@ -698,6 +761,16 @@ function proficiencies(c, s) {
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const summary = [count(rows[0][1].length, 'armor', 'armor'), count(rows[1][1].length, 'weapon', 'weapons'), count(rows[2][1].length, 'tool', 'tools'), count(rows[3][1].length, 'language', 'languages')].join(' · ');
   const toggle = () => toggleFold(FOLD_KEYS.profs);
+  // each row ends in its open choices ("+ 2 to choose", the choice named in its title), each opening the choice in place
+  const ROW_TYPES = { Weapons: ['weapon-mastery'], Tools: ['tools', 'skills-or-tools'], Languages: ['languages'] };
+  const openOn = (label) => s.pending.filter((p) => (ROW_TYPES[label] || []).includes(p.type));
+  const openChip = (p) => {
+    const left = Math.max(1, countOf(p, s) - readIds(currentValue(p, c)).length);
+    return h('button', {
+      class: 'ch-prof-open', type: 'button', 'data-fk': `prof-open-${p.key}`, title: `${choiceLabel(p)}: ${left} to choose`,
+      'aria-label': `${choiceLabel(p)}: ${left} to choose. Choose`, onclick: () => openChoice(p),
+    }, icon('plus'), `${left} to choose`);
+  };
   return section('proficiencies', h('button', { class: 'ch-fold', type: 'button', 'aria-expanded': String(open), 'aria-controls': 'ch-profs-body', 'data-fk': 'profs-fold', onclick: toggle },
     icon(open ? 'chevron-down' : 'chevron-right'), 'Proficiencies & languages'), {
     className: ['ch-sec-profs', !open && 'is-folded'].filter(Boolean).join(' '), sub: open ? null : summary, attrs: { 'data-fold': FOLD_KEYS.profs },
@@ -705,7 +778,8 @@ function proficiencies(c, s) {
     actions: [h('a', { class: 'btn-icon btn-sm', href: editHref('proficiencies'), title: 'Edit proficiencies', 'aria-label': 'Edit proficiencies' }, icon('edit'))],
   },
   h('dl', { class: 'ch-dl ch-profs', id: 'ch-profs-body' },
-    rows.map(([label, list]) => [h('dt', null, label), h('dd', null, list.length ? list.join(', ') : h('span', { class: 'faint' }, 'None'))]),
+    rows.map(([label, list]) => [h('dt', null, label), h('dd', null, list.length ? list.join(', ') : openOn(label).length ? null : h('span', { class: 'faint' }, 'None'),
+      openOn(label).map((p, i) => [list.length || i ? ' ' : null, openChip(p)]))]),
     h('dt', null, 'Resistances'), h('dd', { 'data-stat': 'resistances' },
       res.length ? res.join(', ') : null, c.details.resistances ? md(c.details.resistances) : res.length ? null : h('span', { class: 'faint' }, 'None'))));
 }
@@ -716,7 +790,7 @@ const TABS = new Map(); // character id -> last open tab (this session)
 
 function actionTabs(c, s) {
   const list = [['favorites', [h('span', { class: 'ch-tab-star', 'aria-hidden': 'true' }, icon('star')), h('span', { class: 'ch-tab-label' }, 'Favorites')], favoritesTab(c, s)],
-    ['attacks', 'Attacks', attacks(c, s)], ['spells', 'Spells', spells(c, s)], ['bonus-actions', 'Bonus actions', bonusActions(c, s)]].filter(([, , el]) => el);
+    ['attacks', 'Attacks', attacks(c, s)], ['spells', spellsTabLabel(c, s), spells(c, s)], ['bonus-actions', 'Bonus actions', bonusActions(c, s)]].filter(([, , el]) => el);
   let cur = TABS.get(S.id);
   if (!list.some(([id]) => id === cur)) cur = list[0][0];
   const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
@@ -734,6 +808,17 @@ function actionTabs(c, s) {
       onclick: () => selectTab(id), onkeydown: onKey,
     }, label))),
     list.map(([id, , el]) => h('div', { class: 'ch-tabs-panel', role: 'tabpanel', id: `ch-tabp-${id}`, 'aria-labelledby': `ch-tab-${id}`, 'data-tab': id, hidden: id !== cur }, el)));
+}
+
+/** Cantrips / prepared spells still to pick: the caster line's open counts, summed over casters. */
+const spellsToPickCount = (c, s) => s.spellcasting.reduce((k, sc) => k + (sc.cantrips ? Math.max(0, sc.cantrips - casterCantrips(c, sc)) : 0)
+  + (sc.prepared ? Math.max(0, sc.prepared - casterPrepared(c, sc)) : 0), 0);
+
+/** "Spells" with a count of the cantrips / prepared spells still to pick (the caster line's open counts), seen from any tab. */
+function spellsTabLabel(c, s) {
+  const n = spellsToPickCount(c, s);
+  if (!n) return 'Spells';
+  return ['Spells', h('span', { class: 'badge badge-warn ch-tab-need', title: `${n} spell${n === 1 ? '' : 's'} still to pick` }, String(n))];
 }
 
 /** Show a tab of the actions window without re-rendering (remembered per character). */
@@ -909,9 +994,22 @@ function favoritesTab(c, s) {
 
 // ---------- attacks ----------
 
+/** Weapons an open Weapon Mastery choice can still take: {weaponId: choice}. */
+function masteryRoomOf(c, s) {
+  const out = {};
+  for (const p of s.pending) {
+    if (p.type !== 'weapon-mastery' || countOf(p, s) - readIds(currentValue(p, c)).length <= 0) continue;
+    let opts = [];
+    try { opts = optionsFor(p, { char: c, sheet: s }); } catch { opts = []; }
+    for (const o of opts) if (!o.disabled && !out[o.id]) out[o.id] = p;
+  }
+  return out;
+}
+
 function attacks(c, s) {
   const favs = favSet(c, 'items');
   const rows = favoritesFirst(s.attacks, (a) => a.uid && favs.has(a.uid));
+  const masteryRoom = masteryRoomOf(c, s);
   return section('attacks', 'Attacks', {
     iconName: 'sword',
     actions: [h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => addItems(['weapon']) }, icon('plus'), 'Weapon')],
@@ -922,11 +1020,17 @@ function attacks(c, s) {
       const item = a.uid ? c.inventory.find((i) => i.uid === a.uid) : null;
       const entry = item ? findEntry(item.kind, item.ref) : null;
       const m = a.mastery && typeof a.mastery === 'object' ? a.mastery : a.mastery ? masteryInfo(a.mastery) : null;
+      // no mastery yet, but an open Weapon Mastery choice can take this weapon: "+ Choose" in its Mastery cell
+      const canMaster = !m && item && masteryRoom[item.ref];
+      const masterBtn = (fk) => h('button', {
+        class: 'ch-prof-open', type: 'button', 'data-fk': `atk-master-${fk}-${a.uid}`, title: `${choiceLabel(canMaster)}: you can master ${a.name} (${prettify(entry?.mastery || '')})`,
+        'aria-label': `${choiceLabel(canMaster)}: you can master ${a.name}. Choose`, onclick: () => openChoice(canMaster),
+      }, icon('plus'), 'Choose');
       const range = typeof a.range === 'object' && a.range ? `${a.range.normal}${a.range.long ? `/${a.range.long}` : ''} ft` : a.range || '';
       const notesText = Array.isArray(a.notes) ? a.notes.join(' · ') : a.notes || '';
       const masteryTitle = m ? plain(m.description) || null : null;
       // a narrow window (iPad portrait, phones) drops the last three columns and lists them under the name
-      const more = [range ? h('span', null, range) : null, m && a.uid ? masteryToggle(m, 'atk', a.uid) : m ? h('span', { title: masteryTitle }, `Mastery: ${m.name || prettify(m.id)}`) : null,
+      const more = [range ? h('span', null, range) : null, m && a.uid ? masteryToggle(m, 'atk', a.uid) : m ? h('span', { title: masteryTitle }, `Mastery: ${m.name || prettify(m.id)}`) : canMaster ? h('span', null, 'Mastery: ', masterBtn('more')) : null,
         notesText ? h('span', { class: a.proficient === false ? 'danger-text' : null }, notesText) : null].filter(Boolean);
       const row = h('tr', { 'data-stat': a.uid || (a.unarmed ? 'unarmed' : null), class: a.proficient === false ? 'is-unproficient' : null },
         h('td', { class: 'cell-name' }, a.uid && favs.has(a.uid) ? favMark() : null,
@@ -937,7 +1041,7 @@ function attacks(c, s) {
           h('span', { class: 'sr-only' }, `Roll to hit with ${a.name} `), adjustedValue(s, `attack:${a.uid || (a.unarmed ? 'unarmed' : '')}`, typeof a.bonus === 'number' ? fmt(a.bonus) : String(a.bonus ?? '')))),
         h('td', { class: 'ch-atk-dmg' }, damageView(s, a, { adjKey: `damage:${a.uid || (a.unarmed ? 'unarmed' : '')}` })),
         h('td', { class: 'cell-muted ch-atk-col' }, range),
-        h('td', { class: 'ch-atk-col' }, m && a.uid ? masteryToggle(m, 'atk', a.uid, { badge: true }) : m ? h('span', { class: 'badge badge-accent', title: masteryTitle }, m.name || prettify(m.id)) : h('span', { class: 'faint' }, '—')),
+        h('td', { class: 'ch-atk-col' }, m && a.uid ? masteryToggle(m, 'atk', a.uid, { badge: true }) : m ? h('span', { class: 'badge badge-accent', title: masteryTitle }, m.name || prettify(m.id)) : canMaster ? masterBtn('col') : h('span', { class: 'faint' }, '—')),
         h('td', { class: ['cell-muted', 'ch-atk-col', a.proficient === false && 'danger-text'] }, notesText));
       // the mastery's rule text, opened from its name (a row of its own under the attack)
       const panel = m && a.uid ? h('tr', { class: 'ch-mastery-row', 'data-mastery-panel': masteryKey('atk', a.uid), hidden: !MASTERY_OPEN.has(masteryKey('atk', a.uid)) },
@@ -1131,6 +1235,18 @@ function slotText(lvl, c, s) {
     !slots && !pactHere ? 'no slots' : ''].filter(Boolean).join(' · ');
 }
 
+/**
+ * A caster line count: "Cantrips 3/3" muted, red when over; under the limit it is open ("Cantrips 1/3 · 2 to learn",
+ * warning color) and opens Add spells for that class.
+ */
+function spellCount(s, sc, label, k, max, verb) {
+  if (k >= max) return h('span', { class: k > max ? 'danger-text' : 'muted' }, `${label} ${k}/${max}`);
+  return h('button', {
+    class: 'ch-link-btn ch-spell-need', type: 'button', 'data-fk': `need-${sc.class}-${verb}`,
+    title: `${max - k} more to ${verb}: add spells for ${entryName('class', sc.class)}`, onclick: () => addSpells(s, sc),
+  }, `${label} ${k}/${max}`, h('span', { class: 'ch-spell-need-more' }, ` · ${max - k} to ${verb}`));
+}
+
 /** Prepared leveled spells / cantrips a caster has now: the counts of the Spells tab's caster line. */
 const casterPrepared = (c, sc) => sc.preparedCount ?? c.spells.filter((x) => x.class === sc.class && x.prepared && !x.always && (Number(findEntry('spell', x.id)?.level) || 0) > 0).length;
 const casterCantrips = (c, sc) => sc.cantripCount ?? c.spells.filter((x) => x.class === sc.class && (Number(findEntry('spell', x.id)?.level) || 0) === 0 && !x.always).length;
@@ -1161,8 +1277,8 @@ function spells(c, s) {
     h('span', { class: 'badge' }, String(sc.ability || '').toUpperCase()),
     h('span', null, 'Save DC ', adjValue(s, `spellDc:${sc.class}`, String(sc.dc), { className: 'ch-caster-num' })),
     h('span', null, 'Attack ', h('button', { class: 'ch-link-btn ch-bonus', type: 'button', title: 'Roll a spell attack', onclick: () => rollToast(`${entryName('class', sc.class)} spell attack`, sc.attack) }, adjValue(s, `spellAttack:${sc.class}`, fmt(sc.attack)))),
-    sc.cantrips ? h('span', { class: cantripCount(sc) > sc.cantrips ? 'danger-text' : 'muted' }, `Cantrips ${cantripCount(sc)}/${sc.cantrips}`) : null,
-    sc.prepared ? h('span', { class: preparedCount(sc) > sc.prepared ? 'danger-text' : 'muted' }, `Prepared ${preparedCount(sc)}/${sc.prepared}`) : null,
+    sc.cantrips ? spellCount(s, sc, 'Cantrips', cantripCount(sc), sc.cantrips, 'learn') : null,
+    sc.prepared ? spellCount(s, sc, 'Prepared', preparedCount(sc), sc.prepared, 'prepare') : null,
     sc.spellbook ? h('span', { class: 'muted' }, `Spellbook ${sc.spellbook.count}${sc.spellbook.size ? `/${sc.spellbook.size}+` : ''}`) : null)),
   innate.map((g) => h('div', { class: 'ch-caster' },
     h('strong', null, g.source || 'Innate'),
@@ -1337,10 +1453,10 @@ function featureModal(f) {
   });
 }
 
-async function addSpells(s) {
+async function addSpells(s, only = null) {
   const casters = s.spellcasting;
-  let sc = casters[0] || null;
-  if (casters.length > 1) {
+  let sc = only || casters[0] || null;
+  if (!only && casters.length > 1) {
     sc = await new Promise((resolve) => {
       let pick = null;
       const m = openModal({
@@ -1936,7 +2052,7 @@ function notes(c) {
 /** Level Up: chained once per due level when XP earned several (fromXp), else a single (milestone) level. */
 function levelUp({ fromXp = true } = {}) {
   flushPersist(S.id);
-  levelUpFlow(S.char, { fromXp, onApply: (next) => { replaceChar(next); toast(`${next.name || 'Character'} is now level ${totalLevel(next)}.`, { type: 'success' }); } });
+  levelUpFlow(S.char, { fromXp, onApply: (next, info) => { replaceChar(next); toast(`${next.name || 'Character'} is now level ${totalLevel(next)}.${leftOpenText(info?.leftOpen)}`, { type: 'success', timeout: info?.leftOpen?.length ? 6000 : 3500 }); } });
 }
 
 function levelDownDialog() {

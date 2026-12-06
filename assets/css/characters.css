@@ -536,6 +536,21 @@ button.ch-stat { cursor: pointer; transition: border-color var(--dur) var(--ease
   display: flex; flex-direction: column; min-width: 0; overflow: hidden;
   background: var(--surface); border: 1px solid color-mix(in oklab, var(--ch-hl-line) 45%, var(--border)); border-radius: var(--radius);
 }
+/* an ability that can still take a point of an open increase: warning edge and a "+" in the name band's corner */
+.ch-abil { position: relative; }
+.ch-abil.is-open { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
+.ch-abil-open {
+  position: absolute; top: 0; right: 0; z-index: 1; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; padding: 0; color: var(--surface); background: var(--warn); border: 0; border-radius: 0 0 0 var(--radius-sm); cursor: pointer;
+}
+.ch-abil-open .icon { width: 12px; height: 12px; }
+.ch-abil-open:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ch-abil.is-open .ch-abil-name { padding-inline: 20px; } /* the name stays centred, clear of the corner */
+/* while a box carries the "+", the 3 × 2 phone boxes use STR, DEX… too, so no name is cut short beside it */
+@container (max-width: 380px) {
+  .ch-abils:has(.ch-abil.is-open) .ch-abil-name .ch-ab-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
+  .ch-abils:has(.ch-abil.is-open) .ch-abil-name .ch-ab-short { display: inline; }
+}
 .ch-abil-check {
   display: flex; flex-flow: row wrap; align-items: center; justify-content: center; gap: 0 8px; padding: 0 var(--space-1) 4px;
   font: inherit; color: var(--ink); background: var(--surface); border: 0; cursor: pointer;
@@ -579,6 +594,28 @@ button.ch-stat { cursor: pointer; transition: border-color var(--dur) var(--ease
 .ch-sec-skills .ch-sec-body > * + * { margin-top: 4px; }
 .ch-skl-head, .ch-skl-row { display: grid; grid-template-columns: 2.2em 2.4em minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .ch-skl-row > .ch-pmark { justify-self: center; }
+/* a skill an open choice can take: a "+" where its hollow mark was, the row tinted */
+.ch-skl-row.is-open { background: color-mix(in srgb, var(--warn-soft) 55%, transparent); }
+.ch-skl-open {
+  justify-self: center; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0;
+  color: var(--surface); background: var(--warn); border: 0; border-radius: 50%; cursor: pointer;
+}
+.ch-skl-open .icon { width: 12px; height: 12px; }
+.ch-skl-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ch-skl-exp {
+  justify-self: center; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0;
+  background: none; border: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--warn); cursor: pointer;
+}
+.ch-skl-exp:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+/* Proficiencies & languages: a row's open choice as a chip after its list */
+.ch-prof-open {
+  display: inline-flex; align-items: center; gap: 3px; padding: 0 7px; min-height: 20px; vertical-align: 1px;
+  font: 600 var(--text-xs) / 1.2 var(--font-ui); color: var(--warn); background: var(--warn-soft);
+  border: 1px dashed var(--warn); border-radius: var(--radius-pill); cursor: pointer; white-space: nowrap;
+}
+.ch-prof-open .icon { width: 12px; height: 12px; flex: none; }
+@media (hover: hover) { .ch-prof-open:hover { border-style: solid; } }
+.ch-prof-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ch-skl-head { padding: 0 4px; font: 500 var(--text-xs) / 1.2 var(--font-ui); color: var(--ink-muted); }
 .ch-skl-head > :last-child { text-align: right; }
 .ch-skl { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
@@ -796,7 +833,19 @@ details.ch-feat[open] > summary::before { transform: none; }
 .ch-open-here .ch-link-btn { color: var(--warn); font-weight: 600; text-align: left; }
 .ch-open-sep { opacity: 0.6; }
 .ch-open-more { color: var(--warn); }
+/* the same line as a box (choices.js openChoicesLine: level-up dialog, builder steps) */
+.ch-open-box { border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: var(--radius-sm); }
+.ch-lu-next { margin-right: auto; color: var(--warn); }
+/* a phone's full-width footer: the jump is its icon and count, so Cancel and Apply stay on one row */
+@media (max-width: 759px) { .modal-foot .ch-lu-next { flex: 0 0 auto; margin-right: 0; padding-inline: 10px; } .ch-lu-next-word { display: none; } }
+@media (max-width: 400px) { .ch-lu-apply-open { display: none; } } /* the jump's badge has the count */
 .ch-open-btn { color: var(--warn); background: var(--warn-soft); border-color: var(--warn); font-weight: 700; }
+/* the Spells tab's caster line: cantrips / prepared spells still to pick */
+.ch-caster .ch-spell-need { color: var(--warn); font-weight: 600; }
+.ch-tab-need { margin-left: 6px; vertical-align: 0.1em; }
+.ch-edit-spell-counts { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); margin: 0; }
+/* the sticky section bar: a dot on chips whose section has open choices or spells to pick */
+.ch-nav-dot { display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--warn); vertical-align: 0.15em; }
 .ch-choice:focus { outline: none; }
 .ch-choice:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ch-choice.is-answered { border-left-color: var(--ok); }
