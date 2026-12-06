@@ -305,8 +305,10 @@ tools/build_srd.py    converts 5e-bits/5e-database src/2024/en -> srd/
   on; its motto is the art's own. The backdrop is made from the art without lettering.
 
 ## Characters tab
-- Engine (pure, Node-testable): `engine.js` facade + `engine-{rules,choices,derive,adjust,items,known,spells,actions,prof,tags,xp,util}.js`
-  (prof = "proficient / not proficient" labels for pickers and entry modals; tags = Smart features view tags).
+- Engine (pure, Node-testable): `engine.js` facade + `engine-{rules,choices,derive,adjust,items,known,spells,actions,prof,tags,xp,hp,util}.js`
+  (prof = "proficient / not proficient" labels for pickers and entry modals; tags = Smart features view tags; hp = current
+  hit points, which may go below 0: "−7 / 30", damage keeps counting, healing adds to it, the maximum stays, 0 or below
+  is down with death saves, HP bars stop at 0 %; the sheet, roster, party view and printouts use it).
   Contract and doc shape: `docs/character-model.md`. `derive()` -> Sheet incl. `adjust[key] = {base, value, reasons}`
   (debuffs already applied to the shown numbers; UI renders them with widgets.js `adjustedValue(sheet, key, text)`).
 - Doc fields beyond the basics: `overrides.proficiency` (final say on skill/save prof), `style.accent` (highlight
@@ -340,6 +342,13 @@ tools/build_srd.py    converts 5e-bits/5e-database src/2024/en -> srd/
   orientations, sidebar open and collapsed) and phone widths, with a mouse and with touch emulation (CDP
   `Emulation.setTouchEmulationEnabled`: the `pointer: coarse` sizes differ), with big HP (119 / 120 + temp) and a wide
   skin font: nothing in the header may be cut or overflow.
+  The HP box's chevron opens its controls (sheet.js `hpWidget`: Current / Temp HP / HP lost, Amount, Damage / Heal;
+  setting `chHpOpen`): they never widen the HP column (`.ch-hp-edit` is an inline-size container; their own widths once
+  pushed the box to ~560 px and squeezed the name to one letter). With over 640 px of header the open box asks 216 px
+  (236 on touch, where Death saves then stack their label over the boxes, so the name, action row and stat boxes stay
+  put); on phones touch Death saves stack too, and Damage | Heal wrap under the amount in a narrow box. Compact: labels
+  in one row, the inputs in the next, every control 28 px (36 on touch). Open box (mouse / touch): desktop 216 × 127 /
+  236 × 157, phone 250 × 127 / 217 × 157; before the fix ~560 × 142 / ~540 × 167, phone 250 × 152 / 157 × 192.
   The sticky section bar under it is 39 px (28 px chips; 36 px on touch); once it is stuck (watched on the bar itself)
   it shows "Name ♥ HP AC" (the name gives way first; "· Player" too on windows over 1100 px).
   Measured (header height, mouse / touch): desktop 1400 px 96 / 106, iPad landscape beside the sidebar 130 / 148
@@ -401,7 +410,13 @@ tools/build_srd.py    converts 5e-bits/5e-database src/2024/en -> srd/
   damage is its base roll, then each `attack.extras` bonus (features, feats, traits, masteries, magic and worn items;
   docs/character-model.md "Extra weapon damage") in the bonus color `--ok` (widgets.js `bonusTerm`, `.ch-buff`;
   dashed = only sometimes, not in the roll, named on a line of its own) with a card naming what grants it on hover /
-  focus / tap (the debuff card's machinery). Shown in the Attacks table, the Favorites roll chips (whose damage roll
+  focus / tap (the debuff card's machinery). The base roll's ability modifier is a term too (`baseParts`: "1d8" then
+  "+3" in the text color, `.is-base`, dotted; its card names the ability, score and why: `attack.abilityWhy`); a
+  debuffed base stays one value with the debuff card. In the Attacks table and the inventory (`damageView` `place`)
+  a click / Enter on a part goes to its source (`sourceGo` on `extra.from`): the feature row in Features & traits
+  (`focusFeature`; the Smart view switches to All), the inventory row, the ability box (`focusSection(id, { scope })`)
+  or, for Graze, the mastery text opened in place; on touch the tap opens the card and its "See …" button goes. In
+  roll chips (inside a button) and dialogs the parts only explain. Shown in the Attacks table, the Favorites roll chips (whose damage roll
   adds always-on extra dice), under every inventory weapon (Hit · Damage · Mastery; unequipped ones as if wielded
   alone) and in an owned weapon's modal / Edit dialog. "Mastery: Sap ▾" opens the mastery's rule text in place (a row
   under the attack; open per character and place for the session, `MASTERY_OPEN`).
