@@ -14,7 +14,7 @@ import {
   openPicker, openEntryEditor, renderEntry, longRest, shortRest, describeModifiers, onReady, isReady, ready, availableSpells, cat,
 } from './bridge.js';
 import { renderChoice, valueNames, currentValue, choiceSection, choiceLabel, choiceHome, readIds, countOf, optionsFor, LIST_TYPES } from './choices.js';
-import { rerender, pips, stepper, statBox, section, md, mdInline, portrait, entryModal, chip, hpBar, fmt, rollDie, bonusTerm } from './widgets.js';
+import { rerender, pips, counter, statBox, section, md, mdInline, portrait, entryModal, chip, hpBar, fmt, rollDie, bonusTerm } from './widgets.js';
 import { levelUpFlow, openLevelDown, leftOpenText } from './levelup.js';
 // XP / level and spell (v2) helpers — own import lines (aliased) so they never clash with the shared ones above
 import { xpMeter, openXpWindow, levelsDue } from './xp.js';
@@ -214,12 +214,12 @@ function render() {
     comp ? companionBody(c, s, companionApi()) : [
       // Compact D&D Beyond proportions: ability row, combat strip (HP on the right), then a narrow column
       // (skills, senses, collapsible proficiencies) | the wide column: actions window (Attacks · Spells · Bonus actions),
-      // resources, inventory, currency | inspiration and the compact features & traits (filling the space beside the skills);
+      // resources, inventory, currency and the compact features & traits (filling the space beside the skills);
       // then details, notes. Ability scores with the hit dice & conditions panel (shown by default) to their right.
       h('div', { class: 'ch-abil-row' }, h('div', { class: 'ch-abil-row-grid' }, abilities(c, s), trackers(c, s))),
       h('div', { class: 'ch-body' }, h('div', { class: 'ch-body-grid' },
         h('div', { class: 'ch-col ch-col-l' }, skills(c, s), passive(s), proficiencies(c, s)),
-        h('div', { class: 'ch-col ch-col-r' }, actionTabs(c, s), resources(c, s), inventory(c, s), purse(c), features(c, s)))),
+        h('div', { class: 'ch-col ch-col-r' }, actionTabs(c, s), resources(c, s), inventory(c, s), currency(c), features(c, s)))),
       details(c, s),
       notes(c)]));
 }
@@ -227,7 +227,7 @@ function render() {
 /** What the Paper Companion borrows from the sheet: its sections, controls and dialogs. */
 function companionApi() {
   return {
-    mutate, trackers, purse, spellRows, togglePrepared, spellInfo, resourcePips, featureModal, entryInfo, editItem, addItems, removeItem,
+    mutate, trackers, currency, spellRows, togglePrepared, spellInfo, resourcePips, featureModal, entryInfo, editItem, addItems, removeItem,
     itemWeight, round, favoritesFirst,
     favs: (kind) => favSet(S.char, kind),
     slotText: (lvl) => slotText(lvl, S.char, S.sheet),
@@ -466,6 +466,9 @@ function hpWidget(c, s) {
     ...c.conditions.map((id) => chip(conds.find((x) => x.id === id)?.name || prettify(id), { className: 'ch-cond', title: 'Active condition', onRemove: () => mutate((x) => { x.conditions = x.conditions.filter((y) => y !== id); }) })),
     ex ? h('button', { class: 'chip ch-cond', type: 'button', title: `−${ex * 2} to D20 Tests, −${ex * 5} ft Speed (click to show the trackers)`, onclick: () => toggleFold(FOLD_KEYS.trackers) }, `Exhaustion ${ex}`) : null,
     c.heroicInspiration ? h('button', { class: 'chip ch-insp-chip', type: 'button', title: 'Heroic Inspiration (click to spend)', onclick: () => mutate((x) => { x.heroicInspiration = false; }) }, icon('star'), 'Inspired') : null,
+    // inspiration points live in the hidden panel: their count shows here, a click brings the panel (and its arrows) back
+    c.inspirationPoints ? h('button', { class: 'chip', type: 'button', 'data-fk': 'insp-pts-chip', title: 'Inspiration points (click to show the trackers)', onclick: () => toggleFold(FOLD_KEYS.trackers) },
+      `${c.inspirationPoints} inspiration point${c.inspirationPoints === 1 ? '' : 's'}`) : null,
   ].filter(Boolean);
   return h('div', { class: ['ch-hp', open && 'is-open', down && 'is-down'], 'data-sec': 'hp', 'data-fold': hpKey },
     h('div', { class: 'ch-hp-top' },
@@ -519,19 +522,24 @@ function trackers(c, s) {
   const group = (label, attrs, ...ctl) => h('div', { class: 'ch-trk', ...attrs }, h('span', { class: 'ch-trk-label' }, label), h('div', { class: 'ch-trk-ctl' }, ctl));
   return section('trackers', 'Hit dice & conditions', { iconName: 'layers', className: 'ch-sec-trackers', attrs: { 'data-fold': FOLD_KEYS.trackers, hidden: !open }, actions: companionOn() ? [] : [trackersToggle()] },
   h('div', { class: 'ch-trk-line' },
-    group('Hit dice', { 'data-stat': 'hit-dice' },
-      s.hitDice.length ? s.hitDice.map((hd) => h('span', { class: 'ch-trk-hd', title: `${hd.total - hd.used} of ${hd.total} d${hd.die} left` },
-        h('span', { class: 'num ch-die' }, `d${hd.die}`),
-        hd.total <= 12
-          ? pips({ max: hd.total, used: hd.used, label: `d${hd.die} hit dice`, fk: `hd${hd.die}`, onChange: (u) => mutate((x) => { x.hitDiceUsed[hd.die] = u; }) })
-          : numberInput(hd.used, (v) => mutate((x) => { x.hitDiceUsed[hd.die] = Math.max(0, Math.min(hd.total, v || 0)); }), { class: 'input input-sm ch-w-num', min: 0, max: hd.total, 'aria-label': `d${hd.die} hit dice used` }),
-        h('span', { class: 'num ch-trk-n' }, `${hd.total - hd.used}/${hd.total}`))) : h('span', { class: 'faint ui text-sm' }, '—')),
-    group('Inspiration', { 'data-stat': 'inspiration' },
-      h('button', {
-        class: ['btn-icon', 'ch-insp', c.heroicInspiration && 'is-active'], type: 'button', 'aria-pressed': String(!!c.heroicInspiration), 'data-fk': 'insp',
-        title: c.heroicInspiration ? 'Heroic Inspiration: you have it (click to spend)' : 'Heroic Inspiration: none (click to gain)', 'aria-label': 'Heroic Inspiration',
-        onclick: () => mutate((x) => { x.heroicInspiration = !x.heroicInspiration; }),
-      }, icon('star'))),
+    // Hit dice: each die size on the upper line ("Hit dice d10", then "d6" for a second class) with the number left to
+    // heal with under it (0…total): typed, or stepped by one with the arrows
+    s.hitDice.length
+      ? h('div', { class: 'ch-trk ch-trk-hds', 'data-stat': 'hit-dice' }, s.hitDice.map((hd, i) => h('div', { class: 'ch-trk-hd', title: `${hd.total - hd.used} of ${hd.total} d${hd.die} Hit Dice left` },
+        h('span', { class: 'ch-trk-label' }, i ? null : 'Hit dice ', h('span', { class: 'num ch-die' }, `d${hd.die}`)),
+        h('div', { class: 'ch-trk-ctl' }, counter(hd.total - hd.used, (left) => mutate((x) => { x.hitDiceUsed[hd.die] = hd.total - left; }), {
+          min: 0, max: hd.total, total: hd.total, fk: `hd${hd.die}`, label: `d${hd.die} Hit Dice left`,
+        })))))
+      : group('Hit dice', { 'data-stat': 'hit-dice' }, h('span', { class: 'faint ui text-sm' }, '—')),
+    // Inspiration: the Heroic Inspiration star (have it or not) on the upper line, the table's inspiration points under it
+    h('div', { class: 'ch-trk ch-trk-insp', 'data-stat': 'inspiration' },
+      h('span', { class: 'ch-trk-label ch-insp-top' }, 'Inspiration',
+        h('button', {
+          class: ['btn-icon', 'ch-insp', c.heroicInspiration && 'is-active'], type: 'button', 'aria-pressed': String(!!c.heroicInspiration), 'data-fk': 'insp',
+          title: c.heroicInspiration ? 'Heroic Inspiration: you have it (click to spend)' : 'Heroic Inspiration: none (click to gain)', 'aria-label': 'Heroic Inspiration',
+          onclick: () => mutate((x) => { x.heroicInspiration = !x.heroicInspiration; }),
+        }, icon('star'))),
+      h('div', { class: 'ch-trk-ctl', title: 'Inspiration points' }, counter(c.inspirationPoints, (v) => mutate((x) => { x.inspirationPoints = v; }), { min: 0, fk: 'insp-pts', label: 'inspiration points' }))),
     group('Exhaustion', { 'data-stat': 'exhaustion', title: exText },
       pips({ max: 6, used: ex, kind: 'mark', label: 'Exhaustion level', fk: 'exh', onChange: (u) => mutate((x) => { x.exhaustion = u; }) }),
       h('span', { class: ['num', 'ch-trk-n', ex && 'danger-text'] }, String(ex))),
@@ -2085,23 +2093,6 @@ function currency(c) {
     h('div', { class: 'ch-coins' }, CURRENCY.map((cur) => h('label', { class: ['ch-coin', `ch-coin-${cur.id}`] },
       h('span', { class: 'ch-coin-id' }, cur.id.toUpperCase()),
       numberInput(c.currency[cur.id] || 0, (v) => mutate((y) => { y.currency[cur.id] = Math.max(0, v || 0); }), { class: 'input input-sm', min: 0, 'aria-label': `${cur.name} pieces`, 'data-fk': `cur-${cur.id}` })))));
-}
-
-/**
- * Inspiration points: the table's own count, typed or stepped by one (−/+). Separate from the Heroic Inspiration star
- * in the hit dice & conditions panel (the 2024 rule: you have it or you don't).
- */
-function inspiration(c) {
-  const n = Math.max(0, Math.floor(Number(c.inspirationPoints) || 0));
-  return section('inspiration', 'Inspiration', { iconName: 'star', className: 'ch-sec-insp' },
-    h('div', { class: 'ch-insp-pts' },
-      h('span', { class: 'ch-coin-id', 'aria-hidden': 'true' }, 'Points'),
-      stepper(n, (v) => mutate((y) => { y.inspirationPoints = Math.max(0, Math.floor(Number(v) || 0)); }), { min: 0, fk: 'insp-pts', label: 'inspiration points' })));
-}
-
-/** Currency | Inspiration on one row (characters.css: Inspiration wraps under Currency in a narrow column). */
-function purse(c) {
-  return h('div', { class: 'ch-purse' }, currency(c), inspiration(c));
 }
 
 // ---------- details & notes ----------

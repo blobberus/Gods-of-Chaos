@@ -73,6 +73,15 @@
 .ch-stepper { display: inline-flex; align-items: center; gap: 4px; }
 .ch-step-input { width: 4.5em; text-align: center; }
 
+/* Counter (widgets.js counter): down arrow | count | up arrow, then "/ total" outside the box; no browser spin buttons */
+/* Compact (two counters for a multiclass take about the room of their old circles); touch sizes in the coarse block */
+.ch-cnt { display: inline-flex; align-items: center; gap: 1px; white-space: nowrap; }
+.ch-cnt-input { width: 2.5em; padding-inline: 3px; text-align: center; -moz-appearance: textfield; appearance: textfield; }
+.ch-cnt-input::-webkit-inner-spin-button, .ch-cnt-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.btn-icon.btn-sm.ch-cnt-btn { width: 20px; }
+.btn-icon.btn-sm.ch-cnt-btn .icon { width: 15px; height: 15px; }
+.ch-cnt-total { margin-left: 4px; font: 600 var(--text-xs) / 1 var(--font-ui); color: var(--ink-muted); }
+
 /* Flash when a [[char:Name#section]] link lands on a stat */
 .ch-flash { animation: ch-flash 2s var(--ease); }
 @keyframes ch-flash {
@@ -418,12 +427,21 @@ button.ch-stat { cursor: pointer; transition: border-color var(--dur) var(--ease
 /* One line: Hit dice · Inspiration · Exhaustion · Conditions (wraps only when stacked / on phones) */
 .ch-trk-line { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: var(--space-2) var(--space-3); }
 @container ch-abilrow (max-width: 999px) { .ch-trk-line { flex-wrap: wrap; } }
-/* Under the scores with room for one line (600-999 px), and on phones where it wraps anyway: each label beside its
-   control, so a line is one control tall (between those, labels over the controls keep it to one line) */
-@container ch-abilrow ((min-width: 600px) and (max-width: 999px)) or (max-width: 420px) {
-  .ch-trk-line { align-items: center; gap: var(--space-2) var(--space-4); }
-  .ch-trk-line > .ch-trk { flex-direction: row; align-items: center; gap: 8px; }
-  .ch-trk-line .ch-trk-ctl { min-height: 30px; }
+/* Under the scores with room for one line (600-999 px): every group keeps its upper line (label, die size, star) over
+   its controls, and the line hugs the panel's edges, so the panel stays 60 px tall as when the labels sat beside them */
+@container ch-abilrow (min-width: 600px) and (max-width: 999px) {
+  .ch-trk-line { gap: var(--space-2) var(--space-4); }
+  .ch-page[data-mode="sheet"] .ch-sec-trackers > .ch-sec-body { padding-block: 4px; }
+  .ch-abil-row .ch-sec-trackers :is(.ch-trk, .ch-trk-hd) { gap: 2px; }
+  .ch-abil-row .ch-sec-trackers .ch-trk-label { min-height: 18px; }
+  .ch-abil-row .ch-insp-top .btn-icon.ch-insp { width: 20px; height: 20px; margin: -1px 0; }
+  .ch-abil-row .ch-insp-top .btn-icon.ch-insp .icon { width: 18px; height: 18px; }
+}
+/* Phones (<= 420 px), where the line wraps anyway: hit dice and inspiration keep their upper line over the count,
+   exhaustion and conditions put the label beside the control (one control tall), so the panel stays about as tall */
+@container ch-abilrow (max-width: 420px) {
+  .ch-trk-line { gap: var(--space-2) var(--space-4); }
+  .ch-trk-line > .ch-trk:not(.ch-trk-hds, .ch-trk-insp) { flex-direction: row; align-items: center; gap: 8px; }
 }
 /* One line under the scores (600-999 px): no heading row, the labels say what the line is (the heading stays for
    screen readers); Hide ends the line. Phones keep the heading (Hide would cost the wrapping line its width). */
@@ -440,8 +458,16 @@ button.ch-stat { cursor: pointer; transition: border-color var(--dur) var(--ease
 .ch-trk-label { font: 500 var(--text-xs) / 1.2 var(--font-ui); color: var(--ink-muted); white-space: nowrap; }
 .ch-trk-ctl { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 6px; min-height: 34px; }
 .ch-trk-conds .ch-trk-ctl { flex-wrap: wrap; max-width: 300px; }
-.ch-trk-hd { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.ch-trk-hd + .ch-trk-hd { margin-left: var(--space-2); }
+/* Hit dice: a column per die size, "Hit dice d10" over the count left (sheet.js trackers) */
+.ch-trk.ch-trk-hds { flex-direction: row; align-items: flex-start; gap: var(--space-3); }
+.ch-trk-hd { display: flex; flex-direction: column; gap: 4px; white-space: nowrap; }
+.ch-trk-label .ch-die { min-width: 0; font-size: var(--text-xs); color: var(--ink); }
+/* Inspiration: "Inspiration ☆" on the upper line, the points under it; every upper line is the star's height, so the
+   counters, exhaustion and conditions line up under their labels */
+.ch-sec-trackers .ch-trk-label { display: inline-flex; align-items: center; gap: 4px; min-height: 21px; }
+.ch-sec-trackers .ch-trk-ctl { min-height: 30px; } /* the counters' height: label + controls stay 55 px, as before */
+.ch-insp-top .btn-icon.ch-insp { width: 24px; height: 24px; margin: -2px 0; }
+.ch-insp-top .btn-icon.ch-insp .icon { width: 20px; height: 20px; }
 .ch-trk-n { font: 600 var(--text-xs) / 1 var(--font-ui); color: var(--ink-muted); white-space: nowrap; }
 .ch-sec-trackers .ch-pips { gap: 3px; flex-wrap: nowrap; }
 .ch-sec-trackers .ch-pip { width: 14px; height: 14px; }
@@ -851,14 +877,6 @@ details.ch-feat[open] > summary::before { transform: none; }
 .ch-coin { display: flex; flex-direction: column; gap: 4px; }
 .ch-coin-id { font: 700 var(--text-xs) / 1.2 var(--font-ui); color: var(--ink-muted); text-align: center; }
 .ch-coin .input { text-align: center; }
-/* Currency | Inspiration on one row: the coins keep their size and Inspiration takes the room to their right (same
-   height); where the column is too narrow for both, Inspiration wraps under Currency (sheet.js purse) */
-.ch-purse { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--space-3); }
-.ch-purse > .ch-sec { min-width: 0; }
-.ch-purse > [data-sec="currency"] { flex: 9 1 22rem; max-width: calc(34rem + 2 * var(--space-3) + 2px); }
-.ch-purse > [data-sec="inspiration"] { flex: 1 1 10.5rem; }
-.ch-insp-pts { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.ch-insp-pts .ch-step-input { width: 3.5em; }
 
 /* Details & bio */
 .ch-details-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-3) var(--space-4); margin: 0; }
@@ -1672,3 +1690,15 @@ button.ch-pc-head:focus-visible { outline: 2px solid var(--focus); outline-offse
   :is(.ch-skl-bonus, .ch-abil-check, .ch-abil-save, button.ch-stat, button.ch-spell-chip, .ch-tab, .ch-fold, button.ch-pc-head, .ch-xp-meter, .ch-step):active,
   details.ch-feat > summary:active { background: var(--surface-3); }
 }
+
+/* Counters and the Inspiration star on touch screens and phones (where base.css makes icon buttons at least 40 px):
+   finger-wide arrows (the gaps between the trackers narrow so an iPad in portrait still fits one line), and the star
+   on the upper line overlaps the gaps, not the line, so the panel keeps its height */
+@media (pointer: coarse), (max-width: 759px) {
+  .btn-icon.btn-sm.ch-cnt-btn { width: 28px; min-width: 28px; }
+  .ch-trk-line { column-gap: var(--space-2); }
+  .ch-sec-trackers .ch-insp-top .btn-icon.ch-insp { width: 32px; height: 32px; min-width: 0; min-height: 0; margin: -6px 0; }
+  .ch-sec-trackers .ch-insp-top .btn-icon.ch-insp .icon { width: 24px; height: 24px; }
+}
+@media (max-width: 759px) { .ch-cnt-input { min-height: 40px; } } /* as tall as the phone's 40 px arrows */
+
